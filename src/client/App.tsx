@@ -5,7 +5,10 @@ import { BrandMark } from './components/Icons';
 import { SignInView } from './components/SignInView';
 import { SwUpdateToast } from './components/SwUpdateToast';
 import { SyncStatusControl } from './components/SyncStatusControl';
+import { OnboardingGate } from './features/onboarding/OnboardingGate';
+import { TransferDrawerProvider } from './features/transfers/TransferDrawerProvider';
 import { MonthProvider } from './month/MonthProvider';
+import { PreferencesProvider } from './preferences/PreferencesProvider';
 import { useDocumentTitle } from './privacy/privacy-context';
 import { PrivacyMaskProvider } from './privacy/PrivacyMaskProvider';
 import { getRouteDefinition, resolveRouteId, type AppRouteId } from './routes/route-config';
@@ -23,11 +26,13 @@ function WorkspaceRouter() {
   const [activeRoute, setActiveRoute] = useState<AppRouteId>(() =>
     resolveRouteId(window.location.pathname),
   );
+  const [locationSearch, setLocationSearch] = useState<string>(() => window.location.search);
   const [reAuthOpen, setReAuthOpen] = useState(false);
 
   useEffect(() => {
     const onPopState = () => {
       setActiveRoute(resolveRouteId(window.location.pathname));
+      setLocationSearch(window.location.search);
     };
     window.addEventListener('popstate', onPopState);
     return () => {
@@ -35,16 +40,38 @@ function WorkspaceRouter() {
     };
   }, []);
 
-  const navigate = useCallback((routeId: AppRouteId) => {
-    const target = getRouteDefinition(routeId);
-    const nextUrl = `${target.path}${window.location.search}${window.location.hash}`;
-    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    if (nextUrl !== currentUrl) {
-      window.history.pushState(window.history.state, '', nextUrl);
-    }
-    setActiveRoute(routeId);
-    window.scrollTo({ top: 0 });
-  }, []);
+  const navigate = useCallback(
+    (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => {
+      const target = getRouteDefinition(routeId);
+      const params = new URLSearchParams(window.location.search);
+      if (routeId !== 'settings') {
+        params.delete('section');
+      }
+      if (searchOverride !== undefined) {
+        for (const [key, value] of Object.entries(searchOverride)) {
+          if (value === null) {
+            params.delete(key);
+          } else {
+            params.set(key, value);
+          }
+        }
+      }
+      const queryString = params.toString();
+      const search = queryString.length > 0 ? `?${queryString}` : '';
+      const nextUrl = `${target.path}${search}${window.location.hash}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (nextUrl !== currentUrl) {
+        window.history.pushState(window.history.state, '', nextUrl);
+      }
+      setActiveRoute(routeId);
+      setLocationSearch(search);
+      window.scrollTo({ top: 0 });
+    },
+    [],
+  );
+
+  const settingsSection =
+    new URLSearchParams(locationSearch).get('section') === 'categories' ? 'categories' : 'general';
 
   const routeTitle = getRouteDefinition(activeRoute).pageTitle;
   useDocumentTitle(canAccessLocalApp ? `${routeTitle} · FinPulse` : 'Sign In · FinPulse');
@@ -69,21 +96,33 @@ function WorkspaceRouter() {
   }
 
   return (
-    <AppShell
-      activeRoute={activeRoute}
-      onNavigate={navigate}
-      reAuthOpen={reAuthOpen}
-      onReAuthOpenChange={setReAuthOpen}
-      syncControlSlot={
-        <SyncStatusControl
-          onRequestReAuth={() => {
-            setReAuthOpen(true);
-          }}
-        />
-      }
-    >
-      <RouteContent routeId={activeRoute} />
-    </AppShell>
+    <PreferencesProvider>
+      <TransferDrawerProvider>
+        <OnboardingGate>
+          <AppShell
+            activeRoute={activeRoute}
+            onNavigate={(routeId) => {
+              navigate(routeId);
+            }}
+            reAuthOpen={reAuthOpen}
+            onReAuthOpenChange={setReAuthOpen}
+            syncControlSlot={
+              <SyncStatusControl
+                onRequestReAuth={() => {
+                  setReAuthOpen(true);
+                }}
+              />
+            }
+          >
+            <RouteContent
+              routeId={activeRoute}
+              settingsSection={settingsSection}
+              onNavigate={navigate}
+            />
+          </AppShell>
+        </OnboardingGate>
+      </TransferDrawerProvider>
+    </PreferencesProvider>
   );
 }
 

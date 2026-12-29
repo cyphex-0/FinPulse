@@ -1,5 +1,7 @@
+import { use } from 'react';
 import type { FormatBdtOptions } from '../../shared/format';
 import type { Paisa } from '../../shared/money';
+import { PreferencesContext } from '../preferences/preferences-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { PRIVACY_MASK_TEXT, formatMaskedAmount } from '../privacy/privacy-store';
 
@@ -26,8 +28,10 @@ export function MoneyAmount({
   const {
     state: { isMasked },
   } = usePrivacyMask();
+  const prefsCtx = use(PreferencesContext);
+  const resolvedFormat = format ?? prefsCtx?.formatOptions;
 
-  const text = formatMaskedAmount(paisa, isMasked, format);
+  const text = formatMaskedAmount(paisa, isMasked, resolvedFormat);
   const combinedClass = `tabular-nums ${className}`.trim();
 
   if (as === 'strong') {

@@ -493,3 +493,85 @@ All synced table writes across Phases 5–12 **MUST** route through **`src/clien
   - **Phase 8 (Recurring Auto-Deduct):** Materialize occurrences & linked expenses per `(ruleId, cycleKey)` via `putSyncedRecordsBatch`; Phase 4 guarantees cross-device single-charge convergence.
   - **Phase 11 (Recycle Bin & Backup Full Replace):** Invoke `POST /api/sync/purge` + `purgeExpiredLocalTombstones(30)` explicitly from Recycle Bin maintenance; call `markAllSyncedRecordsDirty()` after atomic Full Replace import to push restored state to D1.
   - **Phase 12 (Google Drive Backup):** Keep `/api/drive/*` separate from `/api/sync/*`; Drive snapshots reuse `syncedSnapshotV1Schema` independently of the D1 outbox.
+
+---
+
+## Phase 5: Categories, Multi-Wallet System, Transfers & First-Time Onboarding
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **TDD Approach:** Vertical Red → Green slices across 5 confirmed seams (`category-service`, `wallet-service`, `transfer-service`, `onboarding-service`, and `phase5-sync` in real `workerd` D1) using exact integer-paisa worked literals and `fake-indexeddb`, followed by static `web-design-guidelines` review across all new UI files (fixes applied inline before final CLI verification).
+
+### 1. Summary of Everything Implemented
+
+- **Module 1 — 2-Level Category & Sub-Category Manager (`More / Settings → Categories` via `?section=categories`):**
+  - Full CRUD for unlimited Parent (`expense` / `income` / `savings_investment`) & Sub-Categories (max depth 2 enforced via `validateCategoryDepth`, role inherited strictly from parent).
+  - Custom built-in single-stroke SVG icon or emoji + color token swatches (`IconColorPicker`).
+  - Drag-to-reorder (text selection disabled + `inert` during drag) plus accessible Move Up / Move Down buttons at both parent and child levels.
+  - `pinToHome` toggle and optional monthly cap (`monthlyCapPaisa` for expense sub-categories via safe calculator `AmountInput`).
+  - Auto-creates `"General"` sub-category whenever a parent is created or when deleting/archiving the sole non-`"General"` child would otherwise leave an active parent empty; blocks archiving/deleting `"General"` when it is the last active child of an active parent.
+  - **Referenced Role-Change Guard:** Blocks changing a parent category's `role` (and disables other role radios in `EditParentCategoryDrawer`) if the parent or any child is already referenced by `transactions`, `transactionSplits`, `recurringRules`, `quickTemplates`, or `categoryReallocations`.
+  - **Safe Archival & Unarchive:** Referenced categories set `isArchived = true` (hidden from new-entry pickers while preserving historical labels in `computeCategoryCaps` / edit mode); unreferenced categories soft-delete (`deletedAt`); unarchiving restores parent if needed.
+  - **Single-Month Category Budget Reallocation:** Scoped strictly to active `useMonth().state.monthKey`, enforcing positive paisa, distinct expense sub-categories, zero wallet impact, displaying live `Base Cap / In-Out / Effective / Spent` strictly from Phase 3 `computeCategoryCaps` (automatically reverts in `M+1`).
+- **Module 2 — Multi-Wallet System & Wallets Tab (`/wallets`):**
+  - Full CRUD for unlimited Bengali UTF-8 safe wallets (`মানিব্যাগ`, `বিকাশ`, etc.), drag + Move Up/Down reorder, `isDefault` single-default enforcement (atomic clearing on create/update + auto-promotion on archive/delete).
+  - **Strict `isOnBudget ↔ containerType` Constraint:** Both `wallet-service` and `WalletDrawer` lock `containerType` to `'spending'` when `isOnBudget === true`, and constrain `containerType` to `'savings' | 'investment'` when `isOnBudget === false`.
+  - **Quick Balance Reconciliation (`ReconcileWalletDrawer` / `reconcileWalletBalance`):** Derives `previousBalancePaisa` strictly as of `adjustmentDate` (defaulting to `todayLocalDate`, NEVER the Month Switcher's viewed month) and stamps the exact same date onto the resulting signed `balance_adjustment` transaction (excluded from Income, Expense, and Spending Limits; zero delta is a no-op).
+  - **3 Summary Cards** derived strictly from Phase 3 `computeNetWorth`, rendered strictly through `<MoneyAmount />`: **On-Budget Total**, **Off-Budget Total** (`Liquid Savings` + `Investments` breakdown), and **Total Net Worth** with `Include Debts` toggle (`+ Receivables - Payables`).
+  - Compact **Recent Transfers** panel (edit + delete with linked-fee cascade confirmation) and reserved dashed layout sections for **Tuition & Debts** (Phase 7) and **Savings Center & Sinking Funds** (Phase 9), plus quick link to Categories (`?section=categories`).
+- **Module 3 — Money Flow & Transfer Engine (`TransferDrawerProvider` + `T` Shortcut):**
+  - Explicit `CreateTransferDrawer` and `EditTransferDrawer` variants wired to Phase 2's **`T` shortcut** (suppressed while any overlay/wizard is active via `overlay-stack.ts`).
+  - Blocks `sourceWalletId === targetWalletId` and non-positive amounts.
+  - Pure `computeTransferImpactPreview` covering all 4 matrix directions (`On→On`, `On→Off Savings/Investment`, `Off Savings/Investment→On`, `Off→Off` incl. `Savings↔Investment` zero-drift internal reallocation) with live `<MoneyAmount />` deltas.
+  - Optional inline **Transfer Fee** (defaults to Source wallet, editable to Target/any wallet, defaults to `Fees/Charges` expense sub-category) creating a linked `expense` transaction (`linkedParentTransactionId`) with atomic cascade edit (update, newly add, or soft-delete when cleared to `0`), cascade soft-delete (`ConfirmDialog` warning when fee attached), and atomic cascade restore helper.
+- **Journey 1 — 4-Step First-Time Onboarding Wizard (`OnboardingGate` + `OnboardingWizard`):**
+  - **Bootstrap Gate Contract:** `evaluateOnboardingGate` returns `'show_wizard'` **only** when `useSyncBootstrap().completed === true && !isBootstrapping && walletsLoaded === true && nonDeletedWalletCount === 0 && !dismissedInSession`. Returns `'waiting_for_bootstrap'` while initial cloud pull has not finished (never races Journey 6 fresh-device restore!).
+  - Step 1: Editable starter wallets (`মানিব্যাগ`, `bKash`, `Savings Wallet`) defaulting `openingEffectiveDate` to `${currentMonthKey}-01` with live Month 1 Rollover / Total Wealth / Income (`৳0`) / Monthly Savings (`৳0`) preview.
+  - Step 2: Customizable starter 2-level categories (preserving `"General"`, `Fees/Charges`, and `Tuition`).
+  - Step 3: Optional `currentMonthKey` Max Spending Limit & Monthly Savings Target (`monthlyGoals`).
+  - Step 4: Skippable optional starter Tuition Students (defaultWalletId strictly validated against Step 1 wallets) and Old/Existing Receivables (`old_existing_due`, `walletId: null`, `linkedTransactionId: null`).
+  - Double-submit guarded via both React `busy` state, synchronous `submittingRef`, and DB check inside `completeOnboarding` rejecting if non-deleted wallets already exist.
+- **Preferences Bridge & Reactive Hooks:** Added `PreferencesProvider` (reads synced `appPreferences` singleton via `useLiveQuery` with Phase 1 defaults fallback, syncs `appPreferences.theme` into `ThemeProvider` only once persisted, and connects live `formatOptions` to `<MoneyAmount />` without breaking standalone rendering).
+
+### 2. Key Paths, Reusable Exports & Route Contracts
+
+| Path | Key Exports / Role |
+| :--- | :--- |
+| `src/client/preferences/preferences-context.ts` & `PreferencesProvider.tsx` | `PreferencesContext`, `usePreferences`, live `formatOptions`, `timeZone`, `todayLocalDate`, theme sync |
+| `src/client/hooks/useFinPulseData.ts` | `useWallets`, `useCategories`, `useTransactions`, `useCategoryReallocations`, `useMonthlyGoal`, `useAccountingSnapshot` (`{ data, isLoaded }`) |
+| `src/client/components/overlay-stack.ts` | LIFO `pushOverlay` / `popOverlay` / `isTopOverlay` / `hasOpenOverlay` (`Esc` & `T` guard) |
+| `src/client/components/DrawerFrame.tsx` & `ConfirmDialog.tsx` | Responsive bottom-sheet / side-drawer & accessible confirmation dialog |
+| `src/client/components/amount-utils.ts` & `AmountInput.tsx` | Safe calculator Taka input (`evaluateExpressionToPaisa`, zero `eval`, live `<MoneyAmount />` preview) |
+| `src/client/components/entity-icon-options.ts`, `EntityIcons.tsx`, `IconColorPicker.tsx` | Consistent single-stroke icon glyphs + emoji + semantic color swatches |
+| `src/client/components/WalletPicker.tsx` | Reusable grouped Wallet Picker (Bengali UTF-8 safe, archived excluded unless `includeWalletIds`, Privacy Mask inside option text) |
+| `src/client/components/SubCategoryPicker.tsx` | Reusable 2-level grouped Sub-Category Picker (archived excluded unless `includeCategoryIds`, `role` filter) |
+| `src/client/features/categories/category-service.ts` | `listCategoryTree`, `getSelectableSubCategories`, `createParentCategory`, `createSubCategory`, `updateCategory`, `reorderCategories`, `archiveOrDeleteCategory`, `unarchiveCategory`, `createCategoryReallocation`, `updateCategoryReallocation`, `softDeleteCategoryReallocation` |
+| `src/client/features/categories/CategoriesView.tsx`, `CategoryDrawer.tsx`, `CategoryReallocationDrawer.tsx` | Mounted at `/settings?section=categories` |
+| `src/client/features/wallets/wallet-service.ts` | `validateBudgetContainerPair`, `getSelectableWallets`, `createWallet`, `updateWallet`, `reorderWallets`, `archiveOrDeleteWallet`, `unarchiveWallet`, `reconcileWalletBalance` |
+| `src/client/features/wallets/WalletsView.tsx`, `WalletDrawer.tsx`, `ReconcileWalletDrawer.tsx` | Mounted at `/wallets` |
+| `src/client/features/transfers/transfer-service.ts` | `computeTransferImpactPreview`, `findDefaultFeeSubCategory`, `getLinkedFeeTransactions`, `createTransferWithOptionalFee`, `updateTransferWithOptionalFee`, `softDeleteTransferWithFeeCascade`, `restoreTransferWithFeeCascade` |
+| `src/client/features/transfers/transfer-context.ts`, `TransferDrawerProvider.tsx`, `TransferDrawer.tsx` | `useTransferDrawer()` (`openNewTransfer`, `openEditTransfer`, `closeTransfer`), wired to `T` shortcut |
+| `src/client/features/onboarding/onboarding-service.ts`, `onboarding-context.ts`, `OnboardingGate.tsx`, `OnboardingWizard.tsx` | `evaluateOnboardingGate`, `buildStarterOnboardingDraft`, `completeOnboarding`, `useOnboarding()` |
+| `tests/unit/category-service.test.ts`, `wallet-service.test.ts`, `transfer-service.test.ts`, `onboarding-service.test.ts`, `tests/worker/phase5-sync.test.ts` | 18 new Phase 5 tests (incl. real `workerd` D1 push/pull integration) |
+
+### 3. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm test` | PASS | **32/32 test files, 144/144 tests** (`unit`: 115/115, `worker` in `workerd`: 29/29) in `8.52s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`726.95 KiB`); `sw.js` generated |
+| Worker bundle leak, secret & `eval` scans | PASS | `WORKER_LEAK=False`; `FILES_SCANNED=175 SECRET_HITS=0`; `EVAL_HITS=False` |
+| `web-design-guidelines` static review | PASS | Fixed `react-refresh` constant/helper splits, conditional drawer mount resets, `overlay-stack` wizard shortcut guard, Off-Budget `'spending'` fallback group, `autoComplete="off"` / `name` / `inputMode` on Step 4 inputs |
+
+### 4. Known Caveats & Hooks Left for Phases 6, 7, 8 & 9
+
+- **Bundle size notice:** `dist/client/assets/index-*.js` crossed Vite's 500 kB default warning (`689.43 kB` / `190.03 kB` gzip). Phase 10 should code-split Chart.js cleanly while keeping chunks precached for offline launch.
+- **Unresolved `PreferencesContext` `nowMs`:** `PreferencesProvider` tracks `nowMs` in React state refreshed on `focus`/`visibilitychange` so render stays pure (`react-hooks/purity`).
+- **Hooks Ready:**
+  - **Phase 6 (Quick Logging, Splits & History Ledger):** Reuse `<WalletPicker />`, `<SubCategoryPicker />`, `<AmountInput />`, `<DrawerFrame />`, `<ConfirmDialog />`, `useTransferDrawer().openEditTransfer`, `softDeleteTransferWithFeeCascade`, and `restoreTransferWithFeeCascade` (for 5-second Undo Toast restoring transfer + linked fee atomically).
+  - **Phase 7 (Income, Tuition & Debts):** Replace the reserved **Tuition & Debts** card in `WalletsView.tsx`; starter `tuitionStudents`, `contacts`, and `debtEntries` (`old_existing_due`) created during Onboarding already feed Phase 3's `NetWorthSummary` toggle (`+ Receivables - Payables`).
+  - **Phase 8 (Recurring Bills, Goals & Review Ritual):** Reuse `useMonthlyGoal(monthKey)` and Onboarding's optional `monthlyGoals` seed without overwriting user targets; reuse `useTransferDrawer()` for Review Ritual's "Sweep Leftover to Savings".
+  - **Phase 9 (Home Dashboard Bento & Savings Center):** Mount Home Hero **`⇄ Transfer`** button straight to `useTransferDrawer().openNewTransfer()`; replace the reserved **Savings Center & Sinking Funds** card in `WalletsView.tsx`; read `pinToHome` sub-categories from `useCategories()` for the Quick-Add Grid.

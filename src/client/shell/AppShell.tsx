@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/auth-context';
+import { hasOpenOverlay } from '../components/overlay-stack';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import {
   AlertCircleIcon,
@@ -23,6 +24,7 @@ import {
 import { MonthSwitcher } from '../components/MonthSwitcher';
 import { QuickSearchDialog, QuickSearchTrigger } from '../components/QuickSearchTrigger';
 import { SyncBadge, type SyncBadgeProps } from '../components/SyncBadge';
+import { useTransferDrawer } from '../features/transfers/transfer-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { APP_ROUTES, getRouteDefinition, type AppRouteId } from '../routes/route-config';
 import { SHORTCUT_DESCRIPTIONS, SHORTCUT_KEYS, useShortcut } from '../shortcuts/shortcuts-context';
@@ -114,6 +116,7 @@ export function AppShell({
     state: { preference: themePreference },
     actions: { cyclePreference: cycleTheme },
   } = useTheme();
+  const { openNewTransfer } = useTransferDrawer();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialSidebarCollapsed);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -161,6 +164,9 @@ export function AppShell({
     setSearchOpen(true);
   });
   useShortcut('Escape', () => {
+    if (hasOpenOverlay()) {
+      return;
+    }
     if (searchOpen) {
       setSearchOpen(false);
     } else if (reAuthOpen) {
@@ -176,7 +182,10 @@ export function AppShell({
     setShortcutNotice('Shortcut I registered — Add Income drawer arrives in Phase 7.');
   });
   useShortcut('t', () => {
-    setShortcutNotice('Shortcut T registered — Transfer drawer arrives in Phase 5.');
+    if (hasOpenOverlay()) {
+      return;
+    }
+    openNewTransfer();
   });
 
   const handleLinkClick = (event: MouseEvent<HTMLAnchorElement>, routeId: AppRouteId) => {

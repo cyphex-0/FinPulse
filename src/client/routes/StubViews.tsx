@@ -10,11 +10,18 @@ import {
   SunIcon,
 } from '../components/Icons';
 import { MoneyAmount } from '../components/MoneyAmount';
+import { CategoriesView } from '../features/categories/CategoriesView';
+import { useOnboarding } from '../features/onboarding/onboarding-context';
+import { WalletsView } from '../features/wallets/WalletsView';
+import { useWallets } from '../hooks/useFinPulseData';
 import { useMonth } from '../month/month-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { SHORTCUT_DESCRIPTIONS, SHORTCUT_KEYS } from '../shortcuts/shortcuts-context';
+import { useSyncBootstrap } from '../sync/sync-context';
 import { useTheme } from '../theme/theme-context';
 import type { AppRouteId } from './route-config';
+
+export type SettingsSection = 'general' | 'categories';
 
 const PRIVACY_PREVIEW_PAISA = 1250000; // ৳12,500 sample strictly for masking verification
 
@@ -55,7 +62,13 @@ function StubRoutePanel({
   );
 }
 
-function SettingsView() {
+function SettingsView({
+  section,
+  onSelectSection,
+}: {
+  section: SettingsSection;
+  onSelectSection: (section: SettingsSection) => void;
+}) {
   const {
     state: { status, profile, isOnline, isSigningOut, error },
     actions: { signOut, clearError, refreshSession },
@@ -68,6 +81,9 @@ function SettingsView() {
     state: { isMasked },
     actions: { toggle: togglePrivacyMask },
   } = usePrivacyMask();
+  const { data: wallets, isLoaded: walletsLoaded } = useWallets();
+  const bootstrap = useSyncBootstrap();
+  const { openOnboarding } = useOnboarding();
 
   const statusText =
     status === 'authenticated'
@@ -80,209 +96,286 @@ function SettingsView() {
 
   return (
     <section className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-          More &amp; Settings
-        </h1>
-        <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-          Manage appearance, privacy masking, keyboard shortcuts, and session status on this device.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
+            More &amp; Settings
+          </h1>
+          <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">
+            Manage categories, appearance, privacy masking, keyboard shortcuts, and session status.
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="inline-flex gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1"
+        >
+          {(
+            [
+              { id: 'general', label: 'General' },
+              { id: 'categories', label: 'Categories' },
+            ] as const
+          ).map((tab) => {
+            const active = section === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  onSelectSection(tab.id);
+                }}
+                className={`h-8 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Appearance */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">Appearance</h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Active theme:{' '}
-            <span className="font-medium capitalize text-[var(--text-secondary)]">{resolved}</span>
-          </p>
-          <div
-            role="radiogroup"
-            aria-label="Theme selection"
-            className="mt-4 grid grid-cols-3 gap-2"
-          >
-            {(
-              [
-                { id: 'system', label: 'System', Icon: MonitorIcon },
-                { id: 'light', label: 'Light', Icon: SunIcon },
-                { id: 'dark', label: 'Dark', Icon: MoonIcon },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const selected = preference === id;
-              return (
+      {section === 'categories' ? (
+        <CategoriesView />
+      ) : (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* Appearance */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">Appearance</h2>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Active theme:{' '}
+                <span className="font-medium capitalize text-[var(--text-secondary)]">
+                  {resolved}
+                </span>
+              </p>
+              <div
+                role="radiogroup"
+                aria-label="Theme selection"
+                className="mt-4 grid grid-cols-3 gap-2"
+              >
+                {(
+                  [
+                    { id: 'system', label: 'System', Icon: MonitorIcon },
+                    { id: 'light', label: 'Light', Icon: SunIcon },
+                    { id: 'dark', label: 'Dark', Icon: MoonIcon },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const selected = preference === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => {
+                        setPreference(id);
+                      }}
+                      className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                        selected
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Privacy Mask */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                    Privacy Mask
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                    Replaces monetary figures with <span className="font-mono">****</span> across
+                    the app and browser tab title. Press{' '}
+                    <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
+                      P
+                    </kbd>{' '}
+                    anytime.
+                  </p>
+                </div>
                 <button
-                  key={id}
                   type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => {
-                    setPreference(id);
-                  }}
-                  className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    selected
+                  onClick={togglePrivacyMask}
+                  aria-pressed={isMasked}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                    isMasked
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
+                      : 'border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span>{label}</span>
+                  {isMasked ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
+                  <span>{isMasked ? 'Masked' : 'Visible'}</span>
                 </button>
-              );
-            })}
-          </div>
-        </div>
+              </div>
+              <div className="mt-4 flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5 text-sm">
+                <span className="text-[var(--text-secondary)]">Mask preview</span>
+                <MoneyAmount
+                  paisa={PRIVACY_PREVIEW_PAISA}
+                  className="font-semibold text-[var(--text-primary)]"
+                />
+              </div>
+            </div>
 
-        {/* Privacy Mask */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h2 className="text-base font-semibold text-[var(--text-primary)]">Privacy Mask</h2>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                Replaces monetary figures with <span className="font-mono">****</span> across the
-                app and browser tab title. Press{' '}
-                <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
-                  P
-                </kbd>{' '}
-                anytime.
+            {/* Account & Session */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <div className="flex items-center gap-2">
+                <ShieldIcon className="h-4 w-4 text-[var(--accent)]" />
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  Account &amp; Offline Access
+                </h2>
+              </div>
+
+              <dl className="mt-4 space-y-2.5 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--text-muted)]">Profile</dt>
+                  <dd className="min-w-0 truncate font-medium text-[var(--text-primary)]">
+                    {profile !== null ? profile.displayName : 'Local session'}
+                  </dd>
+                </div>
+                {profile !== null ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-[var(--text-muted)]">Email</dt>
+                    <dd className="min-w-0 truncate font-medium text-[var(--text-secondary)]">
+                      {profile.email}
+                    </dd>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-[var(--text-muted)]">Cloud session</dt>
+                  <dd className="font-medium text-[var(--text-primary)]">{statusText}</dd>
+                </div>
+              </dl>
+
+              {error !== null ? (
+                <div
+                  role="alert"
+                  className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-3 py-2 text-xs text-[var(--status-rose-fg)]"
+                >
+                  <AlertCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p>{error}</p>
+                    <button
+                      type="button"
+                      onClick={clearError}
+                      className="mt-1 font-semibold underline"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void refreshSession();
+                  }}
+                  disabled={!isOnline}
+                  className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Check Session
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void signOut();
+                  }}
+                  disabled={!isOnline || isSigningOut}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--status-rose-fg)] transition-colors hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:brightness-110"
+                >
+                  <LogOutIcon className="h-3.5 w-3.5" />
+                  <span>{isSigningOut ? 'Signing out…' : 'Sign Out'}</span>
+                </button>
+              </div>
+              {!isOnline ? (
+                <p className="mt-2.5 text-xs text-[var(--status-amber-fg)]">
+                  Connect to the internet to sign out safely so you are not locked out while
+                  offline.
+                </p>
+              ) : null}
+            </div>
+
+            {/* Keyboard Shortcuts */}
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                Keyboard Shortcuts
+              </h2>
+              <p className="mt-1 text-xs text-[var(--text-muted)]">
+                Desktop shortcuts ignore keystrokes while focused in form inputs.
               </p>
+              <ul className="mt-3 divide-y divide-[var(--border-subtle)]">
+                {SHORTCUT_KEYS.map((key) => (
+                  <li key={key} className="flex items-center justify-between gap-3 py-2 text-sm">
+                    <span className="text-[var(--text-secondary)]">
+                      {SHORTCUT_DESCRIPTIONS[key]}
+                    </span>
+                    <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2 py-0.5 font-sans text-xs font-semibold text-[var(--text-primary)]">
+                      {key === 'Escape' ? 'Esc' : key.toUpperCase()}
+                    </kbd>
+                  </li>
+                ))}
+              </ul>
             </div>
-            <button
-              type="button"
-              onClick={togglePrivacyMask}
-              aria-pressed={isMasked}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
-                isMasked
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]'
-                  : 'border-[var(--border-strong)] bg-[var(--surface-panel)] text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
-              }`}
-            >
-              {isMasked ? <EyeOffIcon className="h-4 w-4" /> : <EyeIcon className="h-4 w-4" />}
-              <span>{isMasked ? 'Masked' : 'Visible'}</span>
-            </button>
-          </div>
-          <div className="mt-4 flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5 text-sm">
-            <span className="text-[var(--text-secondary)]">Mask preview</span>
-            <MoneyAmount
-              paisa={PRIVACY_PREVIEW_PAISA}
-              className="font-semibold text-[var(--text-primary)]"
-            />
-          </div>
-        </div>
-
-        {/* Account & Session */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <div className="flex items-center gap-2">
-            <ShieldIcon className="h-4 w-4 text-[var(--accent)]" />
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">
-              Account &amp; Offline Access
-            </h2>
           </div>
 
-          <dl className="mt-4 space-y-2.5 text-sm">
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-[var(--text-muted)]">Profile</dt>
-              <dd className="min-w-0 truncate font-medium text-[var(--text-primary)]">
-                {profile !== null ? profile.displayName : 'Local session'}
-              </dd>
-            </div>
-            {profile !== null ? (
-              <div className="flex items-center justify-between gap-3">
-                <dt className="text-[var(--text-muted)]">Email</dt>
-                <dd className="min-w-0 truncate font-medium text-[var(--text-secondary)]">
-                  {profile.email}
-                </dd>
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Upcoming Modules
+                </h2>
+                <p className="mt-1.5 max-w-[65ch] text-sm text-[var(--text-secondary)]">
+                  Recurring rules, reminders, 30-day Trash, local PIN lock, portable JSON/CSV
+                  backups, and Google Drive snapshots plug into this tab across Phases 8–12.
+                </p>
               </div>
-            ) : null}
-            <div className="flex items-center justify-between gap-3">
-              <dt className="text-[var(--text-muted)]">Cloud session</dt>
-              <dd className="font-medium text-[var(--text-primary)]">{statusText}</dd>
-            </div>
-          </dl>
-
-          {error !== null ? (
-            <div
-              role="alert"
-              className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-3 py-2 text-xs text-[var(--status-rose-fg)]"
-            >
-              <AlertCircleIcon className="mt-0.5 h-4 w-4 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p>{error}</p>
-                <button type="button" onClick={clearError} className="mt-1 font-semibold underline">
-                  Dismiss
+              {walletsLoaded && wallets.length === 0 && bootstrap.completed ? (
+                <button
+                  type="button"
+                  onClick={openOnboarding}
+                  className="h-9 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                >
+                  Run Setup Wizard
                 </button>
-              </div>
+              ) : null}
             </div>
-          ) : null}
-
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                void refreshSession();
-              }}
-              disabled={!isOnline}
-              className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Check Session
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void signOut();
-              }}
-              disabled={!isOnline || isSigningOut}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--status-rose-fg)] transition-colors hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:brightness-110"
-            >
-              <LogOutIcon className="h-3.5 w-3.5" />
-              <span>{isSigningOut ? 'Signing out…' : 'Sign Out'}</span>
-            </button>
           </div>
-          {!isOnline ? (
-            <p className="mt-2.5 text-xs text-[var(--status-amber-fg)]">
-              Connect to the internet to sign out safely so you are not locked out while offline.
-            </p>
-          ) : null}
-        </div>
-
-        {/* Keyboard Shortcuts */}
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">Keyboard Shortcuts</h2>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Desktop shortcuts ignore keystrokes while focused in form inputs.
-          </p>
-          <ul className="mt-3 divide-y divide-[var(--border-subtle)]">
-            {SHORTCUT_KEYS.map((key) => (
-              <li key={key} className="flex items-center justify-between gap-3 py-2 text-sm">
-                <span className="text-[var(--text-secondary)]">{SHORTCUT_DESCRIPTIONS[key]}</span>
-                <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-2 py-0.5 font-sans text-xs font-semibold text-[var(--text-primary)]">
-                  {key === 'Escape' ? 'Esc' : key.toUpperCase()}
-                </kbd>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">Upcoming Modules</h2>
-        <p className="mt-1.5 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-          Categories, recurring rules, reminders, 30-day Trash, local PIN lock, portable JSON/CSV
-          backups, and Google Drive snapshots plug into this tab across Phases 5–12.
-        </p>
-      </div>
+        </>
+      )}
     </section>
   );
 }
 
-export function RouteContent({ routeId }: { routeId: AppRouteId }) {
+export function RouteContent({
+  routeId,
+  settingsSection,
+  onNavigate,
+}: {
+  routeId: AppRouteId;
+  settingsSection: SettingsSection;
+  onNavigate: (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => void;
+}) {
   switch (routeId) {
     case 'home':
       return (
         <StubRoutePanel
           title="Home"
           description="Your monthly command center for spendable balance, quick logging, and upcoming bills."
-          milestoneNote="The offline-resilient shell, Month Switcher, Privacy Mask, and keyboard shortcuts are active. Live On-Budget balance, Quick-Add tiles, and Monthly Pulse bento cards arrive in Phases 5–9."
+          milestoneNote="The offline-resilient shell, Month Switcher, Privacy Mask, and keyboard shortcuts are active. Live On-Budget balance, Quick-Add tiles, and Monthly Pulse bento cards arrive in Phase 9."
         />
       );
     case 'history':
@@ -303,13 +396,20 @@ export function RouteContent({ routeId }: { routeId: AppRouteId }) {
       );
     case 'wallets':
       return (
-        <StubRoutePanel
-          title="Wallets"
-          description="On-Budget spendable wallets, Off-Budget savings & investments, tuition, and debts."
-          milestoneNote="Multi-wallet management, transfers, and onboarding arrive in Phase 5; Tuition & Receivables/Payables in Phase 7; Sinking Funds & Runway in Phase 9."
+        <WalletsView
+          onOpenCategories={() => {
+            onNavigate('settings', { section: 'categories' });
+          }}
         />
       );
     case 'settings':
-      return <SettingsView />;
+      return (
+        <SettingsView
+          section={settingsSection}
+          onSelectSection={(nextSection) => {
+            onNavigate('settings', { section: nextSection === 'general' ? null : nextSection });
+          }}
+        />
+      );
   }
 }
