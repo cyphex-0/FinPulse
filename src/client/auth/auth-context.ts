@@ -24,6 +24,7 @@ export interface AuthContextValue {
     refreshSession: () => Promise<void>;
     clearError: () => void;
     continueOffline: () => void;
+    markSessionExpired: () => void;
   };
   meta: {
     hasCachedSession: boolean;

@@ -3,6 +3,7 @@ import type { JWTVerifyGetKey } from 'jose';
 import type { HealthResponse } from '../shared/health';
 import { createRequireAuthMiddleware, type AppEnv } from './auth/middleware';
 import { createAuthRoutes } from './auth/routes';
+import { createSyncRoutes } from './sync/routes';
 
 export interface CreateAppOptions {
   googleJwks?: JWTVerifyGetKey;
@@ -27,7 +28,8 @@ export function createApp(options?: CreateAppOptions) {
       c.header('Cache-Control', 'no-store');
       return c.json(payload);
     })
-    .route('/api/auth', createAuthRoutes(options));
+    .route('/api/auth', createAuthRoutes(options))
+    .route('/api/sync', createSyncRoutes(options));
 
   app.onError((error, c) => {
     console.error(

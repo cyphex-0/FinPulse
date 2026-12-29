@@ -408,3 +408,88 @@ Executed via `npm run bench:d1` (Node `v24.21.0`, ephemeral Miniflare/D1 temp di
 - **Defensive Reconciliation Fields:** `unlinkedDebtMovementOutflowPaisa` and `otherOffBudgetDebtDeltaPaisa` are `0` in all standard Phase 7 workflows; surface a data-integrity warning if ever non-zero.
 - **Unmaterialized Prior-Month Recurring Rules (Phase 8):** `overduePriorMonthBills` reports materialized `pending` prior-month occurrences. Phase 8's app-open materializer creates occurrences per `(ruleId, cycleKey)` so past unpaid bills always surface cleanly in the Review Ritual & Reminders.
 - **Single Source of Truth Rule:** Phases 5–10 UI components **must** import calculations exclusively from `src/shared/accounting` (via `src/shared`) — never duplicate balance, rollover, Safe to Spend, neutralization, streak, runway, sinking fund, analytics, or tuition status math in React components. Use `rawOverspendPaisa` (the single canonical field on `MonthlySpendingLimitSummary`).
+
+---
+
+## Phase 4: Offline-First Bi-Directional Sync Engine & Conflict Protocol
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA sync UI verification pending user execution)
+- **Completion Date:** 2026-12-29
+- **TDD & Review Workflow:** Vertical Red → Green slices across shared contracts, real `workerd` D1 endpoints, `fake-indexeddb` outbox & coordinator, and 3-device (`Device A`, `Device B`, `Device C`) end-to-end convergence, followed by a parallel two-axis `code-review` pass (**Standards** + **Spec** pinned to commit `ac0e63f`). All HIGH/MEDIUM findings and targeted Standards cleanups were fixed and locked down with regression tests.
+
+### 1. Sync Endpoints & Protocol Summary (`/api/sync/*`)
+
+All `/api/sync/*` endpoints inherit Phase 2's default-deny fail-closed cookie auth middleware (`401` when unauthenticated/expired, `Cache-Control: no-store`). `POST` endpoints also enforce Phase 2's `isAllowedOrigin()` CSRF check (`403` on cross-origin `Origin`).
+
+| Endpoint | Purpose & Key Contract |
+| :--- | :--- |
+| `POST /api/sync/push` | Zod v4-validated batch push (`<= 196` records/HTTP request = 4 chunks × 49 records). Normalizes ISO timestamps to fixed 24-char millisecond UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`), clamps future timestamps `> serverNow + 5 min` (`wasClockClamped: true`), sorts via shared `sortPushRecordsTopologically` (14-table `SYNC_ENTITY_ORDER`, `categories` parents before sub-categories, `transactions` non-fee parents before linked fee children, isolating cycles). Validates category depth `<= 2` using LWW-effective links and blocks reparenting existing roots that have children. Executes D1 `db.batch()` chunks capped at Phase 0's locked **`50` statements** (`1` atomic `UPDATE sync_state SET current_seq = current_seq + 1 ... RETURNING current_seq` + up to `49` conditional `ON CONFLICT(id) DO UPDATE ... WHERE excluded.updated_at > updated_at OR (excluded.updated_at = updated_at AND excluded.device_id > device_id)`). Skips `sync_state` bump when every item in a chunk is an idempotent retry or stale loser. Handles duplicate `(ruleId, cycleKey)` on `recurringOccurrences` & recurring `transactions` and `monthlyGoals.monthKey` with first-writer-committed-on-server wins (`unique_conflict` + `canonicalRecord`), deferring in-batch unique losers until after commit so rejected owners never emit phantom canonical records. Retries `UNIQUE` races up to 2×; bisects non-`UNIQUE` FK/constraint failures so poison-pill rows reject individually while valid siblings commit. Emits explicit `stale_conflict` outcomes for duplicate `(table, id)` losers in the same request. |
+| `GET /api/sync/pull` | Captures `snapshotSeq` from `sync_state` (`id = 1`). Returns `resetRequired: true` when `sinceSeq > snapshotSeq` OR mid-pagination `decoded.snapshotSeq > currentSeq` (D1 Time Travel PITR rollback safety). First page per table queries `WHERE sync_seq > ?1 AND sync_seq <= ?2 ORDER BY sync_seq ASC, id ASC LIMIT ?3`; continuation pages omit the redundant `sync_seq > ?1` predicate and query strictly `WHERE (sync_seq, id) > (?1, ?2) AND sync_seq <= ?3 ORDER BY sync_seq ASC, id ASC LIMIT ?4`. Base64url opaque token carries `{ fromSeq, snapshotSeq, tableIndex, lastSeq, lastId }` (UTF-8 safe, Zod-validated; `400` on tamper). Bulk commits sharing one `syncSeq` paginate with zero skipped rows. |
+| `POST /api/sync/purge` | Explicit maintenance endpoint (never auto-run on boot; Phase 11 invokes it). Enforces `retentionDays >= 30` (default `30`, max `3650`). Deletes child-before-parent with `NOT EXISTS` FK guards (repeatable passes for nested `transactions` linked-fee chains and `categories` parent/sub-category chains). Breaks the mutual `debt_entries` ↔ `debt_movement` `transactions` reference cycle cleanly by allowing expired `debt_entries` deletion when referencing `transactions` are also expired (`deleted_at <= cutoffIso`), while preserving active and `< 30d` linked pairs. |
+
+### 2. Canonical Client Mutation/Outbox Helper API (MANDATORY for Phases 5–12)
+
+All synced table writes across Phases 5–12 **MUST** route through **`src/client/sync/outbox.ts`** (never call `db.<table>.put/delete` directly on synced tables):
+
+| Export | Behavior |
+| :--- | :--- |
+| `putSyncedRecord(table, draft)` | Single atomic Dexie `rw` tx: resolves `deviceId` outside tx, preserves `createdAt`/`syncSeq` on update (`0` on create), stamps normalized `updatedAt` & `deviceId`, validates via `SYNC_ENTITY_SCHEMAS[table].parse()`, writes `localState` key `dirty:<table>:<id>` with fresh `mutationToken = crypto.randomUUID()`, emits debounced sync trigger. |
+| `putSyncedRecordsBatch(ops)` | Atomic multi-table write (e.g., split receipts, transfers + linked fees, debt entry + `debt_movement`). Rolls back completely on any unique/validation error. |
+| `softDeleteSyncedRecord(table, id)` / `softDeleteSyncedRecordsBatch(refs)` | Sets `deletedAt = nowIso`, bumps `updatedAt` + `mutationToken`, keeps row recoverable for Undo Toast & 30-day Trash. |
+| `restoreSyncedRecord(table, id)` | Sets `deletedAt = null`, bumps `updatedAt` + `mutationToken`. |
+| `markAllSyncedRecordsDirty()` | Validates & stamps every row across all 14 synced tables dirty with fresh `mutationToken`s (**Phase 11 Backup Full Replace hook**). |
+| `purgeExpiredLocalTombstones(retentionDays = 30)` | Mirrors server purge in child-before-parent order inside one `rw` tx; skips dirty/unpushed rows and active/`< 30d` referenced rows (breaks `debtEntries` ↔ expired clean `transactions` cycle identically to server). |
+| `createSyncOutbox(db, options)` | Injectable factory for unit/multi-device testing with isolated `fake-indexeddb` stores. |
+
+- **Storage Note:** Keeps `DEXIE_SCHEMA_VERSION = 1` unchanged. Outbox pointers live in `localState` under `dirty:<table>:<id>` (`DirtyOutboxEntry`: `{ table, id, updatedAt, mutationToken, rejectedToken?, rejectedReason?, rejectedMessage? }`). `deviceLocalStateSchema` (`src/shared/schema.ts`) now also includes `lastSyncedAt` and `bootstrapCompleted`.
+- **Same-ms In-Flight Protection:** Coordinator clears dirty flags, writes `syncSeq`/clamped timestamps, or adopts `stale_conflict`/`unique_conflict` ONLY if `currentDirty.mutationToken === pushed.mutationToken`. On `unique_conflict`, executes atomic delete-losing-UUID → put-canonical **without** overwriting a dirty winning UUID.
+- **Poison-Pill Outbox Guard:** Rejected records keep local data intact and record `rejectedToken = mutationToken`. Auto-triggers (`launch`, `online`, `visibility`, `debounce`) skip looping on that token while syncing all valid records; manual **"Sync Now"** / **"Retry"** or a local edit retries it.
+
+### 3. Bootstrap Completion Hook (CRITICAL for Phase 5 Onboarding)
+
+- **`useSyncBootstrap()`** (from `src/client/sync/sync-context.ts`) returns `{ completed, isBootstrapping, fetchedCount, currentTable }`.
+- `lastSyncedSeq = snapshotSeq`, `lastSyncedAt`, and `bootstrapCompleted = true` commit atomically **only after** the final pull page (`hasMore === false`) succeeds.
+- **Phase 5 Onboarding Gate:** Never launch the 4-step starter-wallet Onboarding Wizard while `bootstrap.isBootstrapping === true` or before `bootstrap.completed === true` when online (prevents duplicate starter wallets from racing Journey 6 fresh-device restore!).
+
+### 4. Key Files Created / Updated
+
+| Path | Responsibility |
+| :--- | :--- |
+| `src/shared/sync.ts` | Batch/skew/retention constants, Zod v4 sync schemas, `normalizeUtcIso`, `clampFutureTimestamp`, `compareLww`, shared `sortPushRecordsTopologically`, base64url pull token codec, `SyncBadgeSnapshot` / `SyncBootstrapState` |
+| `src/shared/schema.ts` & `src/shared/index.ts` | Added `lastSyncedAt` & `bootstrapCompleted` to `deviceLocalStateSchema`; re-exported `./sync` |
+| `src/worker/sync/table-registry.ts` | Declarative 14-table column/serialization/unique-key registry (verified 1-to-1 against Drizzle `SYNCED_TABLES`) |
+| `src/worker/sync/push.ts`, `pull.ts`, `purge.ts`, `routes.ts` | Hono v5 sync handlers (batched unique lookups, LWW-effective category depth & reparent guard, poison-pill bisection, snapshot-bounded `(sync_seq, id)` pull, `resetRequired`, 30-day purge, CSRF origin guard) |
+| `src/worker/index.ts` | Mounted `.route('/api/sync', createSyncRoutes(options))` under fail-closed auth middleware |
+| `src/client/storage/local-state.ts` | Added `lastSyncedSeq`, `lastSyncedAt`, `bootstrapCompleted`, `DIRTY_OUTBOX_PREFIX`, and `getBrowserLocalStorage()` |
+| `src/client/sync/api-types.ts` & `api-client.ts` | Typed errors (`SyncAuthError`, `SyncHttpError`, `SyncNetworkError`), injectable `SyncFetchFn`, `createSyncApiClient` (`same-origin`, `no-store`) |
+| `src/client/sync/outbox.ts` | Canonical transactional outbox gateway & default singleton exports |
+| `src/client/sync/coordinator.ts` | Single-flight state machine (triggers, coalescing, `<= 49` chunking, backoff w/ half-jitter, `401` pause + resume, `ZodError` fail-fast, 4-state badge) |
+| `src/client/sync/sync-context.ts` & `SyncProvider.tsx` | React context (`useSync`, `useSyncBootstrap`), auth-gated triggers, online/visibility listeners |
+| `src/client/components/SyncBadge.tsx` & `SyncStatusControl.tsx` | Exact `"Sync Error — Tap to Retry"` copy, responsive mobile compact labels, accessible popover (`role="dialog"`, `Esc`/outside-click close, narrow-viewport safe `w-[min(18rem,calc(100vw-1.5rem))]`) |
+| `src/client/auth/auth-context.ts`, `AuthProvider.tsx`, `shell/AppShell.tsx`, `App.tsx` | Added `markSessionExpired()`, wired live `SyncProvider`, `SyncStatusControl`, and controlled inline re-auth dialog |
+| `tests/unit/sync-*.test.ts` & `tests/worker/sync-*.test.ts` | Shared contracts, `createSyncApiClient`, outbox/coordinator, real `workerd` D1 API + schema drift + `EXPLAIN QUERY PLAN`, and 3-device E2E convergence tests |
+
+### 5. CLI Verification & `EXPLAIN QUERY PLAN` Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npx hono routes src/worker/index.ts` | PASS | Registered `/api/sync/push`, `/api/sync/pull`, `/api/sync/purge` alongside health & auth (8 routes total) |
+| `EXPLAIN QUERY PLAN` (first page & continuation) | PASS | Both `sync_seq > ?1 AND sync_seq <= ?2` and `(sync_seq, id) > (?1, ?2) AND sync_seq <= ?3` confirm direct `idx_transactions_sync_seq_id` usage (zero `SCAN transactions`) |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm test` | PASS | **27/27 test files, 126/126 tests** (`unit`: 98/98, `worker` in `workerd`: 28/28) in `6.63s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`544.78 KiB`); `sw.js` generated |
+| `npx wrangler deploy --dry-run` | PASS | `342.28 KiB` / `79.89 kB` gzip upload; 15 asset files; zero `.dev.vars` |
+| Worker bundle leak & secret scan | PASS | `WORKER_LEAK=False`; `FILES_SCANNED=141 SECRET_HITS=0` |
+
+### 6. Known Caveats & Hooks for Phases 5, 8, 11, 12
+
+- **Future-skewed push retry caveat:** A timestamp clamped from `> serverNow + 5 min` to `serverNow` clamps to a slightly newer `serverNow` on retry seconds later (accepted once per retry window). Normal timestamps (`<= +5 min`) remain strictly idempotent with zero `sync_seq` drift.
+- **PITR `resetRequired` merge behavior:** Resetting `lastSyncedSeq = 0` after a D1 Time Travel rollback re-pulls server history via `put()` (preserving any local rows written after the rollback point rather than wiping Dexie). Phase 11's backup Full Replace covers deliberate destructive restores.
+- **Zero-row extra pull on exact table boundary:** When `changes.length === limit` on the last row of a table `k < 13`, one cheap 0-row continuation read advances to table `k+1`.
+- **Hooks Ready:**
+  - **Phase 5 (Categories, Wallets, Transfers & Onboarding):** Gate Onboarding on `useSyncBootstrap()`; route all creates/edits/transfers+fees/reconciliations through `putSyncedRecord` / `putSyncedRecordsBatch` / `softDeleteSyncedRecord`.
+  - **Phase 8 (Recurring Auto-Deduct):** Materialize occurrences & linked expenses per `(ruleId, cycleKey)` via `putSyncedRecordsBatch`; Phase 4 guarantees cross-device single-charge convergence.
+  - **Phase 11 (Recycle Bin & Backup Full Replace):** Invoke `POST /api/sync/purge` + `purgeExpiredLocalTombstones(30)` explicitly from Recycle Bin maintenance; call `markAllSyncedRecordsDirty()` after atomic Full Replace import to push restored state to D1.
+  - **Phase 12 (Google Drive Backup):** Keep `/api/drive/*` separate from `/api/sync/*`; Drive snapshots reuse `syncedSnapshotV1Schema` independently of the D1 outbox.

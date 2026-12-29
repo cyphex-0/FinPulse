@@ -8,6 +8,8 @@ export interface SyncBadgeProps {
   labelOverride?: string;
   detailText?: string;
   onAction?: () => void;
+  ariaExpanded?: boolean;
+  ariaHasPopup?: 'dialog' | 'menu' | 'listbox' | 'true' | 'false';
   className?: string;
 }
 
@@ -31,7 +33,7 @@ function getDefaultLabel(status: SyncBadgeState, pendingCount: number): string {
     case 'offline':
       return pendingCount > 0 ? `Offline • ${String(pendingCount)} pending` : 'Offline';
     case 'error':
-      return 'Sync Error — Retry';
+      return 'Sync Error — Tap to Retry';
   }
 }
 
@@ -62,8 +64,8 @@ function StatusGlyph({ status }: { status: SyncBadgeState }) {
 }
 
 /**
- * Extensible 4-state Sync Status Badge slot (PRD §2.3).
- * Wired to a non-syncing shell status in Phase 2 until Phase 4 attaches live sync state.
+ * Persistent 4-state Sync Status Badge (PRD §2.3).
+ * Wired to live SyncCoordinator state via SyncStatusControl in App.tsx.
  */
 export function SyncBadge({
   status,
@@ -71,6 +73,8 @@ export function SyncBadge({
   labelOverride,
   detailText,
   onAction,
+  ariaExpanded,
+  ariaHasPopup,
   className = '',
 }: SyncBadgeProps) {
   const fullLabel = labelOverride ?? getDefaultLabel(status, pendingCount);
@@ -86,6 +90,8 @@ export function SyncBadge({
         onClick={onAction}
         title={title}
         aria-label={title}
+        {...(ariaExpanded !== undefined ? { 'aria-expanded': ariaExpanded } : {})}
+        {...(ariaHasPopup !== undefined ? { 'aria-haspopup': ariaHasPopup } : {})}
         className={`${baseClasses} cursor-pointer hover:brightness-95 dark:hover:brightness-110`}
       >
         <StatusGlyph status={status} />

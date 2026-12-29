@@ -7,4 +7,5 @@ export * from './schema';
 export * from './seeds';
 export * from './health';
 export * from './auth';
+export * from './sync';
 export * from './accounting';

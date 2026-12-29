@@ -608,6 +608,8 @@ export type CachedUserProfile = z.infer<typeof cachedUserProfileSchema>;
 export const deviceLocalStateSchema = z.object({
   deviceId: entityIdSchema,
   lastSyncedSeq: z.number().int().nonnegative(),
+  lastSyncedAt: isoUtcSchema.nullable(),
+  bootstrapCompleted: z.boolean(),
   privacyMaskEnabled: z.boolean(),
   pinEnabled: z.boolean(),
   pinTimeoutMinutes: z.number().int().nonnegative(),

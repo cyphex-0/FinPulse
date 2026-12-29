@@ -38,6 +38,11 @@ export interface AppShellProps {
   onNavigate: (routeId: AppRouteId) => void;
   /** Extension slot for Phase 4 live sync status coordinator. */
   syncBadgeOverride?: SyncBadgeProps;
+  /** Interactive Sync Status Badge + popover control (Phase 4). */
+  syncControlSlot?: ReactNode;
+  /** Optional controlled state for the inline cloud re-authentication dialog. */
+  reAuthOpen?: boolean;
+  onReAuthOpenChange?: (open: boolean) => void;
   /** Extension slot for Phase 11 local PIN lock overlay. */
   pinOverlaySlot?: ReactNode;
   children: ReactNode;
@@ -91,6 +96,9 @@ export function AppShell({
   activeRoute,
   onNavigate,
   syncBadgeOverride,
+  syncControlSlot,
+  reAuthOpen: controlledReAuthOpen,
+  onReAuthOpenChange,
   pinOverlaySlot,
   children,
 }: AppShellProps) {
@@ -110,8 +118,19 @@ export function AppShell({
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialSidebarCollapsed);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [reAuthOpen, setReAuthOpen] = useState(false);
+  const [internalReAuthOpen, setInternalReAuthOpen] = useState(false);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
+  const reAuthOpen = controlledReAuthOpen ?? internalReAuthOpen;
+  const setReAuthOpen = useCallback(
+    (next: boolean) => {
+      if (onReAuthOpenChange !== undefined) {
+        onReAuthOpenChange(next);
+      } else {
+        setInternalReAuthOpen(next);
+      }
+    },
+    [onReAuthOpenChange],
+  );
   const showReAuthDialog = reAuthOpen && authStatus !== 'authenticated';
 
   useEffect(() => {
@@ -175,8 +194,7 @@ export function AppShell({
         ? {
             status: 'offline',
             labelOverride: 'Offline',
-            detailText:
-              'Offline — local reads and writes remain available (live sync arrives in Phase 4).',
+            detailText: 'Offline — local reads and writes remain available.',
           }
         : authStatus === 'session_expired'
           ? {
@@ -190,8 +208,8 @@ export function AppShell({
             }
           : {
               status: 'synced',
-              labelOverride: 'Online',
-              detailText: 'Connected — automatic cloud sync wires into this badge in Phase 4.',
+              labelOverride: 'Synced',
+              detailText: 'Connected to FinPulse cloud sync.',
             };
 
   const activeRouteDef = getRouteDefinition(activeRoute);
@@ -371,7 +389,7 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <SyncBadge {...resolvedSyncProps} />
+            {syncControlSlot !== undefined ? syncControlSlot : <SyncBadge {...resolvedSyncProps} />}
 
             <button
               type="button"

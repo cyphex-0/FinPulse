@@ -6,7 +6,12 @@ export const LOCAL_STATE_KEYS = {
   cachedProfile: 'cachedProfile',
   privacyMaskEnabled: 'privacyMaskEnabled',
   themePreference: 'themePreference',
+  lastSyncedSeq: 'lastSyncedSeq',
+  lastSyncedAt: 'lastSyncedAt',
+  bootstrapCompleted: 'bootstrapCompleted',
 } as const;
+
+export const DIRTY_OUTBOX_PREFIX = 'dirty:' as const;
 
 /**
  * Strictly non-sensitive UI boot mirrors (never auth tokens, emails, or financial data).
@@ -72,12 +77,29 @@ export async function getOrCreateDeviceId(db: FinPulseDatabase = getAppDb()): Pr
   return generated;
 }
 
+interface StorageLike {
+  getItem: (key: string) => string | null;
+  setItem: (key: string, value: string) => void;
+}
+
+function getBrowserLocalStorage(): StorageLike | null {
+  const candidate: unknown = Reflect.get(globalThis, 'localStorage');
+  if (
+    typeof candidate === 'object' &&
+    candidate !== null &&
+    'getItem' in candidate &&
+    'setItem' in candidate &&
+    typeof candidate.getItem === 'function' &&
+    typeof candidate.setItem === 'function'
+  ) {
+    return candidate as StorageLike;
+  }
+  return null;
+}
+
 export function safeReadStorageMirror(key: string): string | null {
   try {
-    if (typeof globalThis.localStorage === 'undefined') {
-      return null;
-    }
-    return globalThis.localStorage.getItem(key);
+    return getBrowserLocalStorage()?.getItem(key) ?? null;
   } catch {
     return null;
   }
@@ -85,10 +107,7 @@ export function safeReadStorageMirror(key: string): string | null {
 
 export function safeWriteStorageMirror(key: string, value: string): void {
   try {
-    if (typeof globalThis.localStorage === 'undefined') {
-      return;
-    }
-    globalThis.localStorage.setItem(key, value);
+    getBrowserLocalStorage()?.setItem(key, value);
   } catch {
     // Ignore storage quota or private-mode errors.
   }

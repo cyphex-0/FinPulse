@@ -234,6 +234,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const markSessionExpired = useCallback(() => {
+    if (profileRef.current !== null) {
+      setStatus('session_expired');
+    }
+  }, []);
+
   const hasCachedSession = profile !== null && profile.signedInOnce;
   const canAccessLocalApp = hasCachedSession || status === 'authenticated' || forcedOfflineBypass;
 
@@ -253,6 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshSession,
         clearError,
         continueOffline,
+        markSessionExpired,
       },
       meta: {
         hasCachedSession,
@@ -271,6 +278,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshSession,
       clearError,
       continueOffline,
+      markSessionExpired,
       hasCachedSession,
       canAccessLocalApp,
     ],

@@ -4,6 +4,7 @@ import { AuthProvider } from './auth/AuthProvider';
 import { BrandMark } from './components/Icons';
 import { SignInView } from './components/SignInView';
 import { SwUpdateToast } from './components/SwUpdateToast';
+import { SyncStatusControl } from './components/SyncStatusControl';
 import { MonthProvider } from './month/MonthProvider';
 import { useDocumentTitle } from './privacy/privacy-context';
 import { PrivacyMaskProvider } from './privacy/PrivacyMaskProvider';
@@ -11,6 +12,7 @@ import { getRouteDefinition, resolveRouteId, type AppRouteId } from './routes/ro
 import { RouteContent } from './routes/StubViews';
 import { KeyboardShortcutsProvider } from './shortcuts/KeyboardShortcutsProvider';
 import { AppShell } from './shell/AppShell';
+import { SyncProvider } from './sync/SyncProvider';
 import { ThemeProvider } from './theme/ThemeProvider';
 
 function WorkspaceRouter() {
@@ -21,6 +23,7 @@ function WorkspaceRouter() {
   const [activeRoute, setActiveRoute] = useState<AppRouteId>(() =>
     resolveRouteId(window.location.pathname),
   );
+  const [reAuthOpen, setReAuthOpen] = useState(false);
 
   useEffect(() => {
     const onPopState = () => {
@@ -66,7 +69,19 @@ function WorkspaceRouter() {
   }
 
   return (
-    <AppShell activeRoute={activeRoute} onNavigate={navigate}>
+    <AppShell
+      activeRoute={activeRoute}
+      onNavigate={navigate}
+      reAuthOpen={reAuthOpen}
+      onReAuthOpenChange={setReAuthOpen}
+      syncControlSlot={
+        <SyncStatusControl
+          onRequestReAuth={() => {
+            setReAuthOpen(true);
+          }}
+        />
+      }
+    >
       <RouteContent routeId={activeRoute} />
     </AppShell>
   );
@@ -79,8 +94,10 @@ export function App() {
         <MonthProvider>
           <KeyboardShortcutsProvider>
             <AuthProvider>
-              <WorkspaceRouter />
-              <SwUpdateToast />
+              <SyncProvider>
+                <WorkspaceRouter />
+                <SwUpdateToast />
+              </SyncProvider>
             </AuthProvider>
           </KeyboardShortcutsProvider>
         </MonthProvider>
