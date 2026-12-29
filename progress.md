@@ -331,3 +331,80 @@ Executed via `npm run bench:d1` (Node `v24.21.0`, ephemeral Miniflare/D1 temp di
   - **Phases 5–9 (Feature UIs & Drawers):** Replace stub views inside `src/client/routes/StubViews.tsx`; bind `useShortcut('n' | 'i' | 't' | '/' | 'Escape', ...)` inside feature providers; consume `useMonth()` for canonical `YYYY-MM`; **render EVERY monetary figure through `<MoneyAmount />`** (and browser tab amounts via `useDocumentTitle`).
   - **Phase 11 (PIN Lock Overlay):** Mount full-screen lock overlay cleanly into `<AppShell pinOverlaySlot={...} />`; sync `appPreferences.theme` into `ThemeProvider` once synced settings arrive in Phase 5/11.
   - **Phase 12 (Google Drive OAuth `drive.file`):** Keep Drive OAuth code-exchange routes separate under `/api/drive/*` (automatically guarded by Phase 2 cookie middleware) without coupling to `finpulse_session` cookie login; append `GOOGLE_CLIENT_SECRET` and `DRIVE_TOKEN_ENCRYPTION_KEY` to `wrangler.jsonc` `secrets.required`.
+
+---
+
+## Phase 3: Pure Accounting & Calculation Engine (Test-First Core)
+
+- **Status:** Completed (all CLI verification checks passing; pure headless engine — zero UI/browser changes in this phase)
+- **Completion Date:** 2026-12-29
+- **TDD & Review Workflow:** Strict vertical Red → Green slices across 7 pre-agreed public seams using exact integer-paisa worked literals (PRD Journeys 1, 3, 4, 5 and hand-verified invariants), followed by a two-axis parallel `code-review` pass (**Standards** + Fowler 12-smell baseline, and **Spec** against `implementation_plan.md` §2.2 & `finpulse-prd-v1-1.md`) pinned to commit `063db24`. All actionable findings were fixed and covered by regression tests before final CLI verification.
+
+### 1. Summary of Everything Implemented
+
+- Built a 100% pure, deterministic, side-effect-free, runtime-neutral calculation engine under `src/shared/accounting/` (re-exported via `src/shared/index.ts`), guarded by ESLint `src/shared/**/*.ts` `no-restricted-imports` purity rules:
+  - Zero IndexedDB I/O, zero network/sync calls, zero React/UI imports, zero `new Date()` / `Date.now()` / `Math.random()` / `eval` / `new Function` calls (`todayLocalDate` is always passed explicitly via `AccountingClockOptions`).
+  - All monetary values operate strictly in signed safe integer paisa with `BigInt` intermediate arithmetic for percentages, ceiling/floor divisions, spike detection, and rational runway ratios (normalizing `-0` to `0`).
+  - Soft-deleted records (`deletedAt !== null`) are filtered out once in `normalizeSnapshot` across all 12 snapshot collections.
+
+### 2. Modules, Public Interfaces & Key Return Types (`src/shared/accounting/`)
+
+| Path | Public Functions / Key Return Types |
+| :--- | :--- |
+| `src/shared/accounting/types.ts` | `AccountingSnapshot`, `AccountingPreferencesInput`, `AccountingClockOptions`, `BalanceAsOf`, `WalletBalance`, `ContactDebtBalance`, `NetWorthSummary`, `LendingOutflowBreakdown`, `SavingsFlowBreakdown`, `SavingsConservationCheck`, `MonthlyCashflowAndSavings`, `SavingsLedgerRow`, `ReservedBillItem`, `OverdueBillItem`, `SafeToSpendSummary`, `PriorMonthOverspendStatus`, `OverspendBadgeDescriptor`, `SpendingAlertTier`, `MonthlySpendingLimitSummary`, `BudgetStreaksSummary`, `SpendingLimitsAndStreaksResult`, `EmergencyRunwaySummary`, `SinkingFundItem`, `SinkingFundsSummary`, `ExpandedExpenseLine`, `EffectiveCategoryCap`, `CategoryBreakdownNode`, `EssentialVsWantSummary`, `MicroLeakageSummary`, `TopExpenseItem`, `DailyTrendPoint`, `WalletSpendingItem`, `MomComparison`, `ConsecutiveOverspendCallout`, `MonthlyAnalyticsSummary`, `GoalBarStatus`, `MultiMonthTrendPoint`, `MultiMonthTrendSummary`, `TuitionStatus`, `TuitionStudentBoardItem`, `TuitionBoardSummary`, `MonthlyAccountingSummary`, `FullAccountingState` |
+| `src/shared/accounting/normalize.ts` | `normalizeSnapshot`, `monthOf`, `monthEndDate` (reuses `clampDayToMonth`), `resolveAsOfDate`, `compareAscii`, `ratioToRoundedNumber`, `percentRatio`, `ceilDivBigInt`, `expandExpenseLines` |
+| `src/shared/accounting/ledger-and-balances.ts` | `computeWalletBalances`, `computeNetWorth`, `computeMonthlyCashflowAndSavings`, `computeSavingsLedger` (plus shared `buildMonthlyTimeline`, `computeNetWorthFromNormalized`, `mapTimelineToSavingsLedger`, `createZeroMonthlyCashflow`) |
+| `src/shared/accounting/recurring-and-safe-to-spend.ts` | `computeSafeToSpend` (plus `computeSafeToSpendFromNormalized`) |
+| `src/shared/accounting/limits-and-streaks.ts` | `computeSpendingLimitsAndStreaks` (plus `buildLimitsFromTimeline`, `computeStreaksFromTimelines`, `createNoLimitSummary`) |
+| `src/shared/accounting/savings-health.ts` | `computeEmergencyRunway`, `computeSinkingFunds` (plus `*FromNormalized`) |
+| `src/shared/accounting/analytics-and-tuition.ts` | `UNCATEGORIZED_CATEGORY_KEY`, `computeCategoryCaps`, `computeMonthlyAnalytics`, `computeMultiMonthTrend`, `computeTuitionBoard` (plus `computeMultiMonthTrendFromTimelines` & `*FromNormalized`) |
+| `src/shared/accounting/index.ts` | `computeMonthlySummary`, `computeFullAccountingState`, plus barrel re-exports of all public functions & types |
+| `src/shared/index.ts` | Added `export * from './accounting';` |
+
+### 3. Exact Invariants Verified (`tests/unit/accounting-*.test.ts`)
+
+- **Wallets & Net Worth (Seam 1):** `openingBalancePaisa` validated via `assertSafePaisa`; mid-timeline wallet introduction; soft-deleted wallets excluded; archived wallets retained; `OnBudgetTotal`, `LiquidSavingsBalance`, `InvestmentsBalance`, `TotalWealthSavings`, `BaseNetWorth`, and `NetWorthWithDebt = BaseNetWorth + TotalReceivablesOutstanding - TotalPayablesOutstanding`.
+- **Formulas 1 & 5 + Conservation Identity (Seam 2):**
+  - PRD Journeys 1, 3, and 5 verified to the exact paisa.
+  - Backdated Month 1 expense cascading Month 2 rollover and closing balance dynamically.
+  - `OnBudgetIncome_M` vs `OffBudgetIncome_M` vs `TotalIncome_M`; `Balance Adjustment` and `debt_movement` excluded from income/expense/limits.
+  - Symmetric `On-Budget ↔ Savings` and `On-Budget ↔ Investment` (incl. matured DPS/FDR); `Savings ↔ Investment` leaves `NetSavings_M` and `TotalWealthSavings` unchanged.
+  - Direct `Off-Budget Income` increments `TotalIncome_M`, `SavedThisMonth_M`, `TotalWealthSavings`, and `SavingsRate_M = 100%` without touching `OnBudgetBalance_M`.
+  - On-Budget transfer fees count in `OnBudgetExpense_M`; Off-Budget transfer fees/charges reduce `WithdrawnThisMonth_M` and `TotalWealthSavings` without inflating `OnBudgetExpense_M`.
+  - `Off-Budget Balance Adjustments` reconcile directly into `TotalWealthSavings`; exact `conservation.reconciliationDriftPaisa === 0` (including Off-Budget `containerType === 'spending'` transfers to/from wealth containers).
+  - Formula 1 `closingOnBudgetBalancePaisa === Σ onBudgetWalletBalances(monthEnd(M))` verified across mixed `expense`, `income`, `transfer` (incl. soft-deleted endpoint skip parity), `balance_adjustment`, and `debt_movement`.
+  - PRD L157 receivable repaid directly into Off-Budget Savings: toggle OFF vs ON + per-entry `countsTowardMonthlySavings` override; Payable repaid from Off-Budget Savings counts in `WithdrawnThisMonth_M`; negative `savingsRatePercent` verified.
+- **Formula 2 — Safe to Spend (Seam 3):** Both `reserve_manual` and `auto_deduct` pending occurrences (materialized and unmaterialized scheduled) reserve; `paid`, `skipped`, linked-tx matches, soft-deleted rules (even with pending occurrence), and `isPaused === true` rules (both unmaterialized and existing `pending`) are excluded; `Weekly` 4–5x occurrences; `Quarterly`/`Yearly` due-month-only isolation; Feb 28/29 clamping; overdue prior-month `pending` bills excluded from `SafeToSpend_M` and returned in `overduePriorMonthBills`; negative `SafeToSpend_M` never clamped.
+- **Formulas 3 & 4 + Dual Streaks (Seam 4):** PRD Journey 4 (`full`, `partial`, `fresh_start`, `pending_review`, pre-next-month `none`, backdated Month 1 cascade); unset-month overspend expiration (`expired`); `Carried > BaseLimit` no double-spill (`absorbedOverflowPaisa` exposed); `EffectiveLimit = 0` (`0` spend → `on_track`, `1` paisa → `overspent`); `D_rem >= 1` inclusive; exact `BigInt` floor for `SafeDailySpend`; exact `BigInt` tiered alerts (`<80%`, exact `80%`, exact `100%`, `>100%`); independent closed-month `withinSpendingLimitStreak` and `metSavingsTargetStreak` skipping unset months.
+- **Formula 6 — Runway & Sinking Funds (Seam 5):** Both strictly anchored to `LiquidSavingsBalance` (NOT `InvestmentsBalance`); Runway averages last 3 completed months with `Essential > 0` using exact rational `BigInt` division (`null` when 0 qualifying months), optional `totalWealthRunwayMonths` footnote, excludes Off-Budget charges and `Want` split lines; Sinking Funds exclude `isArchived === true` pots, allow negative `unallocatedSavingsPaisa` with `isOverAllocated` warning, compute inclusive `remainingMonths = max(1, targetIdx - currentIdx + 1)` and exact `BigInt` ceiling `monthlyRequiredPaisa`.
+- **Category Reallocations, Analytics & Trends (Seam 6):** Uncapped sub-category guard (`monthlyCapPaisa === null && incoming === 0 && outgoing === 0` keeps `effectiveCapPaisa === null` and `isOverspent === false`); single-month reallocations revert automatically in `M+1`; split receipt (`৳500 + ৳300`) counted once at receipt level (`receiptCount`, `top5Expenses`) and split at line-item level (`categoryBreakdown`, `essentialVsWant`, `microLeakage`); Micro-Leakage `want_only` `<= 5000` default vs `all` toggle; Daily Trend exact `BigInt` spike check `referenceLine > 0 && amount > 0 && 2n * BigInt(amount) > 3n * BigInt(referenceLine)` (boundary verified: `1500` vs `1501` on `1000` line, plus `0` limit); Wallet-Wise spending; MoM delta % (`null` when prev `0`); cached 2+ consecutive month sub-category overspend callout; 6M/1Y trends handling empty snapshots and months `< M_0` with zero flows.
+- **Tuition & Orchestrator (Seam 7):** Dynamic `UNPAID → PARTIAL → PAID → PARTIAL → UNPAID` across create/edit/delete of linked `Income` (including direct Off-Budget Savings tuition deposits & overpaid `remainingPaisa === 0`); archived student visibility preserves historical months (`archivedFromMonth`) while keeping unarchived students (`isArchived: false`) visible even with stale `archivedFromMonth` and hiding `isArchived: true && archivedFromMonth: null`; `computeMonthlySummary` and `computeFullAccountingState` run cleanly on empty snapshots and `monthKey < M_0` without throwing (single shared snapshot normalization & timeline pass).
+
+### 4. Code-Review Fixes Applied (Pinned vs `063db24`)
+
+- Fixed `computeMonthlySummary` / `computeFullAccountingState` throw on empty snapshots or `monthKey < M_0` (reuses `createZeroMonthlyCashflow` / `createNoLimitSummary` + shared `norm`, `timeline`, `limitsTimeline`, `computeNetWorthFromNormalized`, `mapTimelineToSavingsLedger`, `computeMultiMonthTrendFromTimelines`).
+- Fixed Off-Budget `containerType === 'spending'` transfer drift by treating `Off-Budget ('spending') ↔ Savings/Investment` as saving/withdrawal (`reconciliationDriftPaisa === 0`).
+- Fixed soft-deleted transfer endpoint parity so both `computeWalletBalances` and `buildMonthlyTimeline` skip transfers if either endpoint wallet is absent from `walletsById`.
+- Fixed `computeTuitionBoardFromNormalized` check order (`!student.isArchived || (archivedFromMonth !== null && monthKey < archivedFromMonth)`).
+- Applied Standards cleanups: `assertSafePaisa` on wallet opening balances; reused `clampDayToMonth` for `monthEndDate` & daily trend dates; `compareAscii` instead of `localeCompare` on ISO dates/IDs; renamed `isWealthContainer` → `getWealthContainerType`; typed `asOfDate: LocalDate`; consolidated container accumulators via `ContainerPair` + `addToContainer`; cached `computeCategoryCapsFromNormalized` inside `buildConsecutiveOverspendCallouts`; replaced `\u0000` string key in `recurring-and-safe-to-spend.ts` with nested `Map<string, Set<string>>` and removed dead `occurrenceByKey`; converted `neutralizationMode` pass 2 to `switch`; extracted `UNCATEGORIZED_CATEGORY_KEY`; removed duplicate `overspendPaisa` alias in favor of `rawOverspendPaisa`.
+
+### 5. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm test` | PASS | **22/22 test files, 96/96 tests** (`unit`: 80/80 incl. 26 new Phase 3 tests across 7 files, `worker` in `workerd`: 16/16) in `4.82s` |
+| `npm run build` | PASS | Worker `272.82 kB` (`65.81 kB` gzip); client precache 14 entries (`513.20 KiB`) |
+| Worker bundle leak check (`dist/finpulse/index.js`) | PASS | `WORKER_LEAK=False` |
+| Purity & secret scan (`src/shared/accounting/`, `tests/unit/accounting-*.ts`) | PASS | `CLOCK_OR_EVAL_HITS=False`, `SECRET_HITS=False` |
+
+### 6. Edge-Case Clarifications & Integration Notes for Phases 5–10
+
+- **Confirmed Edge Defaults:** (1) Paused recurring rules exclude both unmaterialized scheduled dates and existing `pending` occurrences from `SafeToSpend_M`; (2) Sinking Fund `remainingMonths` is inclusive `max(1, targetIdx - currentIdx + 1)`; (3) Daily Trend `isSpike` uses exact `BigInt` `2n * amount > 3n * referenceLine` when `referenceLine > 0`; (4) Archived Sinking Funds (`isArchived === true`) are excluded from `totalAllocatedPaisa` / `UnallocatedSavings`.
+- **`introducedOpeningBalancePaisa` in Hero Breakdown (Phases 9–10):** `closingOnBudgetBalancePaisa` equals `openingRolloverPaisa + introducedOpeningBalancePaisa + onBudgetIncomePaisa - onBudgetExpensePaisa - netTransfersToOffBudgetPaisa - netLendingOutflowPaisa + onBudgetBalanceAdjustmentsPaisa`. Render `introducedOpeningBalancePaisa` explicitly whenever `> 0` (e.g., mid-timeline wallet added) so the breakdown sums cleanly.
+- **`neutralizedAmountPaisa` vs `absorbedOverflowPaisa` (Phases 8–10):** When `Carried > BaseLimit`, `overspendBadge.neutralizedAmountPaisa` holds the carried deficit (`RawOverspend_{M-1}`), while month `M`'s `absorbedOverflowPaisa` exposes the excess beyond `BaseLimit` that did not double-spill into `M+2`.
+- **Defensive Reconciliation Fields:** `unlinkedDebtMovementOutflowPaisa` and `otherOffBudgetDebtDeltaPaisa` are `0` in all standard Phase 7 workflows; surface a data-integrity warning if ever non-zero.
+- **Unmaterialized Prior-Month Recurring Rules (Phase 8):** `overduePriorMonthBills` reports materialized `pending` prior-month occurrences. Phase 8's app-open materializer creates occurrences per `(ruleId, cycleKey)` so past unpaid bills always surface cleanly in the Review Ritual & Reminders.
+- **Single Source of Truth Rule:** Phases 5–10 UI components **must** import calculations exclusively from `src/shared/accounting` (via `src/shared`) — never duplicate balance, rollover, Safe to Spend, neutralization, streak, runway, sinking fund, analytics, or tuition status math in React components. Use `rawOverspendPaisa` (the single canonical field on `MonthlySpendingLimitSummary`).
