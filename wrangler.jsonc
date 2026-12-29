@@ -19,6 +19,9 @@
     "run_worker_first": ["/api/*"],
     "binding": "ASSETS",
   },
+  "secrets": {
+    "required": ["ALLOWED_EMAIL", "SESSION_JWT_SECRET", "GOOGLE_CLIENT_ID"],
+  },
   "d1_databases": [
     {
       "binding": "DB",

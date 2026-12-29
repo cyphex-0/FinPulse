@@ -6,3 +6,4 @@ export * from './calculator';
 export * from './schema';
 export * from './seeds';
 export * from './health';
+export * from './auth';

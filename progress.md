@@ -233,3 +233,101 @@ Executed via `npm run bench:d1` (Node `v24.21.0`, ephemeral Miniflare/D1 temp di
   - Pull using `(sync_seq, id)` composite index with continuation token `(snapshotSeq, tableIndex, lastSeq, lastId)`; update Dexie `localState.lastSyncedSeq` atomically only after final page completes.
   - Handle `transactions` unique partial index `(recurring_rule_id, recurring_cycle_key)` and `recurring_occurrences` unique `(rule_id, cycle_key)` conflicts by adopting the winning server record and dropping the duplicate locally.
   - Phase 11 JSON backup envelopes can embed `syncedSnapshotV1Schema` (`schemaVersion: 1`) verbatim.
+
+---
+
+## Phase 2: Single-User Authentication, Allowlist & Offline-Resilient App Shell
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA verification pending user execution)
+- **Completion Date:** 2026-12-29
+
+### 1. Summary of Everything Implemented
+
+- **Fail-Closed Worker Auth API (Hono v5 ESM + `jose` v6 + Web Crypto):**
+  - Added `secrets.required` in `wrangler.jsonc` strictly for Phase 2 auth bindings (`ALLOWED_EMAIL`, `SESSION_JWT_SECRET`, `GOOGLE_CLIENT_ID`). Verified `npm run cf-typegen`, `npm test`, `npm run build`, and `npx wrangler deploy --dry-run` all pass cleanly with **no `.dev.vars` file on disk** (safe for public-repo GitHub Actions CI).
+  - Implemented Google ID-token verification (`RS256` pinned, Google JWKS via `createRemoteJWKSet` lazily cached, injectable `JWTVerifyGetKey` for offline tests), validating `iss` (`https://accounts.google.com` / `accounts.google.com`), `aud`, numeric `exp`, strict boolean `email_verified === true`, and case-insensitive exact match against `ALLOWED_EMAIL` using SHA-256 + `crypto.subtle.timingSafeEqual()`.
+  - Issued `HS256`-pinned signed session JWTs (`iss: 'finpulse'`, `aud: 'finpulse-web'`, `jti: crypto.randomUUID()`, 7-day TTL) in `finpulse_session` cookie (`HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`). `Secure` is strictly `true` everywhere except plain `http://` on loopback dev hosts (`localhost`, `127.0.0.1`, `[::1]`) derived strictly from `c.req.url` (never forwarded headers).
+  - Re-verifies `ALLOWED_EMAIL` on every authenticated request so rotating the allowlisted email immediately revokes existing sessions.
+  - Enforced **default-deny fail-closed middleware** (`defineMiddleware` from `hono/handler`) across `/api/*`: only `GET /api/health`, `POST /api/auth/google`, `POST /api/auth/logout`, and `GET /api/auth/session` stay public. All other `/api/*` paths (including `GET /api/auth/me` and unknown paths) return JSON `401` when unauthenticated; authenticated unknown `/api/*` paths return JSON `404`. All auth and private responses emit `Cache-Control: no-store`.
+  - Added exact-origin check on `POST /api/auth/google` and `POST /api/auth/logout` when an `Origin` header is supplied (defense-in-depth CSRF protection without breaking CLI/`app.request()` calls).
+- **Offline Session Survival & Offline Sign-Out Guard:**
+  - Stores only non-sensitive display identity (`{ email, displayName, pictureUrl, signedInOnce: true }`) in Dexie `localState` (`cachedProfile`). Never stores session JWTs or ID tokens in `localStorage`, `sessionStorage`, or Dexie.
+  - When previously signed in (`signedInOnce === true`), offline states or expired cloud session cookies **never lock out** the app shell or local tabs; an expired online cookie surfaces a calm non-blocking re-auth banner strictly for cloud actions with an inline renewal dialog.
+  - `Sign Out` is guarded while offline (button disabled + explanatory copy) and never clears `cachedProfile` if `POST /api/auth/logout` fails or throws, preventing accidental offline lockout.
+- **Responsive App Shell, Persistent Top Bar & Stub Routes:**
+  - Built Mobile (`< 768px`) fixed 5-tab bottom bar (`Home`, `History`, `Analytics`, `Wallets`, `More`) with `min-h-[56px]` touch targets and `env(safe-area-inset-bottom)` padding, and Desktop/Tablet (`>= 768px`) collapsible left sidebar (`w-60` expanded / `w-[68px]` icon rail; tablet defaults collapsed, desktop defaults expanded, persisted in `finpulse:sidebar-collapsed`).
+  - Built persistent top bar with `MonthSwitcher` (`< MMM YYYY >`, canonical `YYYY-MM` anchored in `Asia/Dhaka` and synced to `?month=YYYY-MM`), extensible 4-state `SyncBadge` slot (stubbed cleanly to `Online` / `Offline` / `Re-auth needed` until Phase 4), Privacy Mask toggle button, and Quick Search trigger (`/`).
+  - Built clean Operate-mode `SignInView` (dynamic lazy GIS script loader reading `VITE_GOOGLE_CLIENT_ID`, graceful unconfigured/offline/403/401 states, offline continue path) and 5 stubbed tab routes (`Home`, `History`, `Analytics`, `Wallets`, `More / Settings`). `More / Settings` includes live Theme picker, Privacy Mask toggle + labeled sample preview (`৳12,500` ↔ `****`), Account & Offline Access status, and Keyboard Shortcuts list.
+- **Theme System, Typography, Icons & Privacy Mask Core:**
+  - Tailwind v4 semantic light/dark design tokens (`system` / `light` / `dark`), pre-paint inline script in `index.html` preventing FOWT, dynamic `<meta name="theme-color">` (`#f8fafc` / `#0b1120`), `color-scheme`, `tabular-nums`, Bengali font stack fallback, `prefers-reduced-motion`, authored single-stroke SVG icon set (`Icons.tsx`, zero emojis as icons), and `web-design-guidelines` static review fixes (`role="presentation"` modal backdrops, `max-h-[85vh] overflow-y-auto`, `scroll-margin-top`, `inert` on disabled GIS button, `aria-haspopup`/`aria-expanded` on search trigger, safe-area top padding).
+  - Persisted Privacy Mask core store (Dexie `localState` key `privacyMaskEnabled` + synchronous `finpulse:privacy-mask` boot mirror), `<MoneyAmount />` reusable display primitive (`****` with `aria-label="Amount hidden"`, never leaking numeric values), and `useDocumentTitle` / `formatSafeDocumentTitle`.
+- **Desktop Keyboard Shortcut Framework:**
+  - Deduplicated single `window` `keydown` listener inside `KeyboardShortcutsProvider` backed by `Map<ShortcutKey, Set<ShortcutEntry>>` supporting `n`, `i`, `t`, `/`, `p`, and `Escape`.
+  - Strictly ignores keystrokes inside `input`, `textarea`, `select`, `contenteditable`, `[role="textbox"]`, and descendants, plus ignores `Ctrl`/`Meta`/`Alt` modifier combos (`allowInEditable` opt-in defaults strictly to `false`). Wired `P` → Privacy Mask, `/` → Quick Search placeholder dialog, `Esc` → close active dialog, and `N`/`I`/`T` → non-intrusive Phase-target feedback toast.
+- **Non-Disruptive Service Worker Update Toast:**
+  - Switched `vite.config.ts` `registerType` from `'autoUpdate'` to `'prompt'` and removed eager top-level `self.skipWaiting()` from `src/client/sw.ts` (keeping `clientsClaim()` and the `SKIP_WAITING` message listener). Verified `dist/client/sw.js` contains only 1 `skipWaiting` reference (inside the message listener). Added `SwUpdateToast` (`role="status"`, `aria-live="polite"`) with **Reload** / **Later** controls positioned above the mobile bottom bar.
+- **Out of Scope (Zero premature features):** Zero sync APIs (Phase 4), zero Drive `drive.file` code exchange (Phase 12), zero PIN lock overlay (Phase 11), zero accounting math or feature forms (Phases 3–10).
+
+### 2. Key Files & Exports
+
+| Path | Key Exports / Responsibility |
+| :--- | :--- |
+| `src/shared/auth.ts` | `SESSION_COOKIE_NAME`, `SESSION_TTL_SECONDS`, `MIN_SESSION_SECRET_BYTES`, Zod v4 auth request/response schemas |
+| `src/worker/auth/security.ts` | `normalizeEmail`, `timingSafeEqualStrings`, `sanitizePictureUrl`, `isAllowedOrigin`, `resolveCookieSecurity`, `validateAuthConfig` |
+| `src/worker/auth/google.ts` | `verifyGoogleIdToken` (`jose` `jwtVerify` + JWKS + strict `email_verified === true` + constant-time allowlist) |
+| `src/worker/auth/session.ts` | `signSessionJwt`, `verifySessionJwt`, `getSessionCookie`, `setSessionCookie`, `clearSessionCookie` |
+| `src/worker/auth/middleware.ts` | `AppEnv`, `PUBLIC_API_ROUTES`, `createRequireAuthMiddleware` (Hono v5 `defineMiddleware`) |
+| `src/worker/auth/routes.ts` | `createAuthRoutes` (`POST /google`, `POST /logout`, `GET /session`, `GET /me`) |
+| `src/worker/index.ts` | `createApp(options?)`, default Worker export, `AppType` |
+| `src/client/storage/local-state.ts` | `LOCAL_STATE_KEYS`, `UI_MIRROR_KEYS`, `getAppDb`, `readLocalState`, `writeLocalState`, `deleteLocalState`, `getOrCreateDeviceId` |
+| `src/client/auth/AuthProvider.tsx` & `auth-context.ts` | `AuthProvider`, `useAuth`, `AuthStatus`, `AuthContextValue`, offline session survival & offline Sign-Out guard |
+| `src/client/auth/google-gsi.ts` | `getConfiguredGoogleClientId`, `loadGoogleIdentityScript` (lazy, non-blocking GIS loader) |
+| `src/client/theme/ThemeProvider.tsx`, `theme-context.ts`, `theme-store.ts` | `ThemeProvider`, `useTheme`, `resolveTheme`, `parseThemePreference`, `THEME_COLOR_HEX` |
+| `src/client/privacy/PrivacyMaskProvider.tsx`, `privacy-context.ts`, `privacy-store.ts` | `PrivacyMaskProvider`, `usePrivacyMask`, `useDocumentTitle`, `createPrivacyStore`, `formatMaskedAmount`, `formatSafeDocumentTitle`, `PRIVACY_MASK_TEXT` |
+| `src/client/components/MoneyAmount.tsx` | `<MoneyAmount paisa format className maskLabel as />` (mandatory primitive for all future UIs) |
+| `src/client/month/MonthProvider.tsx`, `month-context.ts`, `month-state.ts` | `MonthProvider`, `useMonth`, `resolveInitialMonthKey`, `stepMonthKey`, `formatMonthLabel`, `applyMonthToSearch` |
+| `src/client/shortcuts/KeyboardShortcutsProvider.tsx`, `shortcuts-context.ts`, `shortcut-registry.ts` | `KeyboardShortcutsProvider`, `useShortcuts`, `useShortcut`, `createShortcutRegistry`, `isEditableEventTarget`, `normalizeShortcutKey` |
+| `src/client/pwa/sw-update-store.ts` & `src/client/components/SwUpdateToast.tsx` | `swUpdateStore`, `createSwUpdateStore`, `<SwUpdateToast />` |
+| `src/client/components/SyncBadge.tsx` | `<SyncBadge status pendingCount labelOverride detailText onAction />` (4-state Phase 4 slot) |
+| `src/client/components/MonthSwitcher.tsx`, `QuickSearchTrigger.tsx`, `GoogleSignInButton.tsx`, `SignInView.tsx`, `Icons.tsx` | Top-bar controls, Sign-In screen, single-stroke SVG icon library |
+| `src/client/routes/route-config.ts` & `StubViews.tsx` | `APP_ROUTES`, `resolveRouteId`, `getRouteDefinition`, `<RouteContent />` |
+| `src/client/shell/AppShell.tsx` | `<AppShell activeRoute onNavigate syncBadgeOverride pinOverlaySlot />` |
+| `tests/worker/auth.test.ts` & `tests/worker/health.test.ts` | 13 `workerd` tests covering allowlist, unverified email, token failures, loopback/HTTPS cookies, CSRF origin, session rotation, logout, default-deny 401/404 |
+| `tests/unit/month-state.test.ts`, `privacy-store.test.ts`, `shortcut-registry.test.ts`, `theme-and-sw.test.ts` | 13 new unit tests (54 total unit tests) |
+
+### 3. Auth Environment Variable Placeholders (Zero Real Values)
+
+- **Worker secrets** (`wrangler.jsonc` `secrets.required` + `.dev.vars.example`): `ALLOWED_EMAIL`, `SESSION_JWT_SECRET` (min 32 UTF-8 bytes), `GOOGLE_CLIENT_ID`. *(Phase 12 will add `GOOGLE_CLIENT_SECRET` and `DRIVE_TOKEN_ENCRYPTION_KEY`.)*
+- **Client build-time public var** (`.env.example` → `.env.local`): `VITE_GOOGLE_CLIENT_ID`.
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `DEV_VARS_EXISTS` | `False` | Confirmed zero `.dev.vars` on disk (matches CI) |
+| `npm run cf-typegen` | PASS | Emitted `ALLOWED_EMAIL`, `SESSION_JWT_SECRET`, `GOOGLE_CLIENT_ID` into `CloudflareBindings` |
+| `npm run typecheck` | PASS | `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings (`defineMiddleware`, Zod v4 `z.number()`, `react-refresh` clean) |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm test` | PASS | 15/15 test files, 70/70 tests (`unit`: 54/54, `worker` in `workerd`: 16/16) in `3.63s` |
+| `npx hono routes src/worker/index.ts` | PASS | Confirmed all 5 routes registered (`health`, `auth/google`, `auth/logout`, `auth/session`, `auth/me`) |
+| `npx hono request /api/health src/worker/index.ts` | PASS | HTTP 200 JSON, `cache-control: no-store` |
+| `npm run build` | PASS | Worker `272.82 kB` (`65.81 kB` gzip); client precache 14 entries (`513.18 KiB`); `sw.js` generated |
+| Worker bundle leak check (`dist/finpulse/index.js`) | PASS | `WORKER_LEAK=False` (zero `dexie`, `fake-indexeddb`, `chart.js`, `workbox`, `react-dom`) |
+| `SW_SKIP_OCCURRENCES` (`dist/client/sw.js`) | PASS | `1` (strictly inside `SKIP_WAITING` listener; zero eager top-level `skipWaiting()`) |
+| `npx wrangler deploy --dry-run` | PASS | `266.43 KiB` / `63.86 KiB` gzip upload; 15 asset files; exit 0 with zero `.dev.vars` |
+| Secret hygiene regex scan | PASS | 106 non-ignored files scanned, `SECRET_HITS=0` |
+| `web-design-guidelines` static review | PASS | Found & fixed backdrop `role="presentation"`, dialog max-height scroll, `scroll-margin-top`, `inert` on disabled GIS button, `aria-haspopup`/`aria-expanded`, safe-area top padding |
+
+### 5. Known Caveats & Extension Hooks for Phases 3–12
+
+- **Harmless `wrangler`/`vitest` missing-secret warning:** When `.dev.vars` is absent (e.g., CI / clean clone), Wrangler/Vitest prints `[vpw:warn] Missing required secrets: ALLOWED_EMAIL, SESSION_JWT_SECRET, GOOGLE_CLIENT_ID.` — expected behavior from `secrets.required`, exit code remains `0`.
+- **Hono v5 API note:** `createMiddleware` from `hono/factory` is deprecated in Hono v5; use `defineMiddleware` from `hono/handler` for all new middleware.
+- **Zod v4 strict lint note:** `z.number().finite()` is deprecated in Zod v4 (`z.number()` rejects non-finite numbers by default).
+- **Safe client-side `localStorage` mirrors:** Only `finpulse:theme`, `finpulse:privacy-mask`, and `finpulse:sidebar-collapsed` are mirrored to `localStorage` for zero-flicker paint. Never store auth tokens, emails, or financial data in `localStorage`.
+- **Extension Hooks Ready:**
+  - **Phase 3 (Accounting Engine):** Pure `src/shared/` modules remain untouched and runtime-neutral.
+  - **Phase 4 (Sync Engine):** Pass live `syncBadgeOverride` (`SyncBadgeProps`: `synced` / `syncing` / `offline` / `error`, `pendingCount`, `onAction`) into `<AppShell />`; all new `/api/sync/*` endpoints automatically inherit default-deny cookie auth middleware from `src/worker/index.ts`.
+  - **Phases 5–9 (Feature UIs & Drawers):** Replace stub views inside `src/client/routes/StubViews.tsx`; bind `useShortcut('n' | 'i' | 't' | '/' | 'Escape', ...)` inside feature providers; consume `useMonth()` for canonical `YYYY-MM`; **render EVERY monetary figure through `<MoneyAmount />`** (and browser tab amounts via `useDocumentTitle`).
+  - **Phase 11 (PIN Lock Overlay):** Mount full-screen lock overlay cleanly into `<AppShell pinOverlaySlot={...} />`; sync `appPreferences.theme` into `ThemeProvider` once synced settings arrive in Phase 5/11.
+  - **Phase 12 (Google Drive OAuth `drive.file`):** Keep Drive OAuth code-exchange routes separate under `/api/drive/*` (automatically guarded by Phase 2 cookie middleware) without coupling to `finpulse_session` cookie login; append `GOOGLE_CLIENT_SECRET` and `DRIVE_TOKEN_ENCRYPTION_KEY` to `wrangler.jsonc` `secrets.required`.

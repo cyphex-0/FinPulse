@@ -18,7 +18,8 @@ declare const self: ServiceWorkerGlobalScope & {
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 
-void self.skipWaiting();
+// Activate immediately on first install; wait cleanly on updates until the user
+// clicks Reload in the non-disruptive update toast (which posts SKIP_WAITING).
 clientsClaim();
 
 // Never serve index.html for API requests or missing hashed static chunks.

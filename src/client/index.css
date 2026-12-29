@@ -1,23 +1,191 @@
 @import 'tailwindcss';
 
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+
+  --surface-canvas: #f8fafc;
+  --surface-panel: #f1f5f9;
+  --surface-elevated: #ffffff;
+  --surface-hover: #e2e8f0;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+
+  --accent: #047857;
+  --accent-hover: #065f46;
+  --accent-fg: #ffffff;
+  --accent-soft: #d1fae5;
+  --accent-soft-fg: #065f46;
+
+  --status-emerald-bg: #ecfdf5;
+  --status-emerald-fg: #065f46;
+  --status-emerald-border: #a7f3d0;
+
+  --status-amber-bg: #fffbeb;
+  --status-amber-fg: #92400e;
+  --status-amber-border: #fcd34d;
+
+  --status-rose-bg: #fff1f2;
+  --status-rose-fg: #9f1239;
+  --status-rose-border: #fecdd3;
+
+  --status-slate-bg: #eff6ff;
+  --status-slate-fg: #1e40af;
+  --status-slate-border: #bfdbfe;
+
+  --focus-ring: #047857;
+  --shadow-popover: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
 }
 
-html,
-body,
-#root {
-  min-height: 100%;
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --surface-canvas: #0b1120;
+  --surface-panel: #0f172a;
+  --surface-elevated: #131c2e;
+  --surface-hover: #1e293b;
+  --border-subtle: #1e293b;
+  --border-strong: #334155;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-fg: #052e16;
+  --accent-soft: rgba(16, 185, 129, 0.14);
+  --accent-soft-fg: #6ee7b7;
+
+  --status-emerald-bg: rgba(16, 185, 129, 0.14);
+  --status-emerald-fg: #6ee7b7;
+  --status-emerald-border: rgba(52, 211, 153, 0.35);
+
+  --status-amber-bg: rgba(245, 158, 11, 0.14);
+  --status-amber-fg: #fcd34d;
+  --status-amber-border: rgba(251, 191, 36, 0.35);
+
+  --status-rose-bg: rgba(244, 63, 94, 0.14);
+  --status-rose-fg: #fda4af;
+  --status-rose-border: rgba(251, 113, 133, 0.35);
+
+  --status-slate-bg: rgba(59, 130, 246, 0.14);
+  --status-slate-fg: #93c5fd;
+  --status-slate-border: rgba(96, 165, 250, 0.35);
+
+  --focus-ring: #34d399;
+  --shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.52), 0 4px 12px -4px rgba(0, 0, 0, 0.32);
 }
 
-body {
-  margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    sans-serif;
-  background-color: #0f172a;
-  color: #f8fafc;
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  html {
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
+  }
+
+  body {
+    margin: 0;
+    font-family:
+      system-ui,
+      -apple-system,
+      'Segoe UI',
+      'Noto Sans Bengali',
+      'Nirmala UI',
+      Roboto,
+      sans-serif;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    caret-color: var(--accent);
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background-color: var(--accent-soft);
+    color: var(--accent-soft-fg);
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  a {
+    text-underline-offset: 3px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    scroll-margin-top: 5rem;
+  }
+
+  select {
+    background-color: var(--surface-elevated);
+    color: var(--text-primary);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+.fp-overlay-scroll {
+  overscroll-behavior: contain;
+}
+
+.fp-popover-shadow {
+  box-shadow: var(--shadow-popover);
+}
+
+.fp-skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 60;
+  transform: translateY(-200%);
+  border-radius: 0.5rem;
+  background-color: var(--accent);
+  color: var(--accent-fg);
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: transform 150ms ease;
+}
+
+.fp-skip-link:focus-visible {
+  transform: translateY(0);
 }

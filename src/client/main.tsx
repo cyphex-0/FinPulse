@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App';
 import { installPreloadErrorGuard } from './preload-guard';
+import { swUpdateStore } from './pwa/sw-update-store';
 import './index.css';
 
 installPreloadErrorGuard({
@@ -13,7 +14,17 @@ installPreloadErrorGuard({
     window.location.reload();
   },
 });
-registerSW({ immediate: true });
+
+const updateServiceWorker = registerSW({
+  immediate: true,
+  onNeedRefresh() {
+    swUpdateStore.markNeedRefresh();
+  },
+  onOfflineReady() {
+    swUpdateStore.markOfflineReady();
+  },
+});
+swUpdateStore.setUpdateHandler((reloadPage) => updateServiceWorker(reloadPage));
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

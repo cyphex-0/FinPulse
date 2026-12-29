@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { env } from 'cloudflare:workers';
 import app from '../../src/worker/index';
+import { signSessionJwt } from '../../src/worker/auth/session';
+import { SESSION_COOKIE_NAME } from '../../src/shared/auth';
 import { healthResponseSchema } from '../../src/shared/health';
 
-describe('Worker baseline (/api/health & D1 binding)', () => {
+const TEST_SECRET = 'test-session-secret-minimum-32-bytes-long-abc';
+const TEST_AUTH_ENV: CloudflareBindings = {
+  ...env,
+  ALLOWED_EMAIL: 'owner@example.invalid',
+  GOOGLE_CLIENT_ID: 'test-client-id.apps.example.invalid',
+  SESSION_JWT_SECRET: TEST_SECRET,
+};
+
+describe('Worker baseline (/api/health, default-deny & D1 binding)', () => {
   it('responds 200 with minimal non-sensitive JSON payload on GET /api/health', async () => {
-    const res = await app.request('/api/health', {}, env);
+    const res = await app.request('/api/health', {}, TEST_AUTH_ENV);
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
 
@@ -17,8 +27,29 @@ describe('Worker baseline (/api/health & D1 binding)', () => {
     expect(Object.keys(parsed).sort()).toEqual(['service', 'status', 'timestamp']);
   });
 
-  it('returns JSON 404 for unknown /api/* routes instead of SPA HTML', async () => {
-    const res = await app.request('/api/does-not-exist', {}, env);
+  it('fails closed with JSON 401 for unauthenticated unknown /api/* routes', async () => {
+    const res = await app.request('/api/does-not-exist', {}, TEST_AUTH_ENV);
+    expect(res.status).toBe(401);
+    expect(res.headers.get('content-type')).toContain('application/json');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(await res.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it('returns JSON 404 for authenticated unknown /api/* routes instead of SPA HTML', async () => {
+    const token = await signSessionJwt(
+      {
+        sub: 'google-sub-123',
+        email: 'owner@example.invalid',
+        displayName: 'Owner',
+        pictureUrl: null,
+      },
+      new TextEncoder().encode(TEST_SECRET),
+    );
+    const res = await app.request(
+      '/api/does-not-exist',
+      { headers: { Cookie: `${SESSION_COOKIE_NAME}=${token}` } },
+      TEST_AUTH_ENV,
+    );
     expect(res.status).toBe(404);
     expect(res.headers.get('content-type')).toContain('application/json');
     expect(await res.json()).toEqual({ error: 'Not Found' });

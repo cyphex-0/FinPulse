@@ -8,7 +8,7 @@ const clientOnlyPwaPlugins = VitePWA({
   strategies: 'injectManifest',
   srcDir: 'src/client',
   filename: 'sw.ts',
-  registerType: 'autoUpdate',
+  registerType: 'prompt',
   injectRegister: null,
   manifestFilename: 'manifest.webmanifest',
   manifest: {
@@ -19,8 +19,8 @@ const clientOnlyPwaPlugins = VitePWA({
     scope: '/',
     display: 'standalone',
     orientation: 'portrait-primary',
-    theme_color: '#0f172a',
-    background_color: '#0f172a',
+    theme_color: '#0b1120',
+    background_color: '#0b1120',
     icons: [
       {
         src: '/icons/pwa-192x192.png',
