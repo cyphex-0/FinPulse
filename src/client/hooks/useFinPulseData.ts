@@ -11,6 +11,7 @@ import type {
   QuickTemplate,
   RecurringOccurrence,
   RecurringRule,
+  SavingsGoal,
   Transaction,
   TransactionSplit,
   TuitionStudent,
@@ -35,6 +36,7 @@ const EMPTY_DEBT_ENTRIES: readonly DebtEntry[] = [];
 const EMPTY_RECURRING_RULES: readonly RecurringRule[] = [];
 const EMPTY_RECURRING_OCCURRENCES: readonly RecurringOccurrence[] = [];
 const EMPTY_MONTHLY_GOALS: readonly MonthlyGoal[] = [];
+const EMPTY_SAVINGS_GOALS: readonly SavingsGoal[] = [];
 
 const EMPTY_SNAPSHOT: AccountingSnapshot = {
   wallets: [],
@@ -210,6 +212,20 @@ export function useRecurringOccurrences(): LiveQueryState<readonly RecurringOccu
   }
   return {
     data: rows.filter((o) => o.deletedAt === null),
+    isLoaded: true,
+  };
+}
+
+export function useSavingsGoals(): LiveQueryState<readonly SavingsGoal[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.savingsGoals.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_SAVINGS_GOALS, isLoaded: false };
+  }
+  return {
+    data: rows
+      .filter((g) => g.deletedAt === null)
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name)),
     isLoaded: true,
   };
 }

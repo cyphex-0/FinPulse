@@ -581,3 +581,22 @@ export function CheckCheckIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function PiggyBankIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M19 10c0-3-2.9-5-6.5-5S6 7 6 10c0 1.4.6 2.6 1.5 3.6L7 19h3l.5-2h4l.5 2h3l-.5-4.2C18.4 13.7 19 12 19 10Z" />
+      <path d="M6 10H4a1 1 0 0 0 0 2h2" />
+      <circle cx="15" cy="9" r="0.75" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function TrendingUpIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m3 17 6-6 4 4 8-8" />
+      <path d="M15 7h6v6" />
+    </BaseIcon>
+  );
+}

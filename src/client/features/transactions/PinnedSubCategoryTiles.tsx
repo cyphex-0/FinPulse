@@ -20,6 +20,7 @@ export interface PinnedSubCategoryTilesProps {
   wallets: readonly Wallet[];
   transactions: readonly Transaction[];
   splits: readonly TransactionSplit[];
+  columns?: 'default' | 'two_column';
   onManageCategories?: () => void;
 }
 
@@ -33,6 +34,7 @@ export function PinnedSubCategoryTiles({
   wallets,
   transactions,
   splits,
+  columns = 'default',
   onManageCategories,
 }: PinnedSubCategoryTilesProps) {
   const { todayLocalDate, timeZone } = usePreferences();
@@ -114,7 +116,13 @@ export function PinnedSubCategoryTiles({
         </p>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div
+        className={
+          columns === 'two_column'
+            ? 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+            : 'grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3'
+        }
+      >
         {pinnedSubs.map((sub) => {
           const summary = summaryBySubId.get(sub.id);
           const totalPaisa = summary?.totalPaisa ?? 0;

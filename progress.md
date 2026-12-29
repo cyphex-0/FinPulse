@@ -782,3 +782,71 @@ Executed headless via `tests/unit/history-perf.test.ts` (`performance.now()`, 2,
 - **Client bundle size:** `dist/client/assets/index-*.js` is now `1,011.65 kB` (`255.53 kB` gzip). Phase 10 should code-split Chart.js cleanly while precaching chart chunks for 100% offline use.
 - **No push permissions:** Verified zero `Notification.requestPermission`, `new Notification`, `pushManager`, `VAPID`, `DurableObject`, or `scheduled(` handlers in `src/`.
 - **Hooks ready for Phases 11–12:** Call `useReminderEngine().actions.setBackupReminderSource({ lastBackupAt, daysThreshold: 7, actionLabel: 'Back Up Now', onAction })` once local JSON / Google Drive backup metadata is available; until then, zero weekly backup banners emit.
+
+
+---
+
+## Phase 9: Home Screen Dashboard Bento & Savings Center
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **Approach:** Pure Phase 3 view-model wrappers (`dashboard-view-model.ts`, `savings-service.ts`), Operate-mode responsive bento architecture, static `web-design-guidelines` review pass (fixed semantic `<ul>/<li>/<button>` for Hero wallet pills, clean `<dt>` note structure in `HeroBreakdownDrawer`, `min-w-0` grid-blowout guards across bento cards/tracks, clearer `Liquid`/`Inv` labels in desktop Savings Ledger, and guaranteed solid card surface contrast in `WealthHeader`), SSR Privacy Mask audit test (`tests/ui/phase9-privacy-mask.test.tsx`), and real `workerd` D1 sync test (`tests/worker/phase9-sync.test.ts`).
+
+### 1. Summary of Everything Implemented
+
+- **Module 9 — Home Screen Dashboard Bento (`/`):**
+  - Replaced `HomeQuickLogView` with `HomeDashboardView` preserving Mobile-first DOM/focus order: conditional top slots (`ReminderBannerContainer` → `ReviewRitualCard`) → full-width horizontal `HeroCard` → `md:grid-cols-2` Monthly Pulse Row (`MonthlySavingsCard` + `GoalAlertCard`) → `lg:grid-cols-12` Lower Bento (`lg:col-span-8` Quick-Add Grid w/ `PinnedSubCategoryTiles columns="two_column"` & `QuickTemplatesStrip`, `lg:col-span-4` `UpcomingBillsTuitionStrip`).
+  - **Hero Card & Transparent Formula 1 Breakdown (`HeroBreakdownDrawer`):** Tappable balance trigger opens responsive bottom-sheet / side-drawer reconciling `Opening Rollover + Introduced Opening Balance (>0) + On-Budget Income − On-Budget Expense − Net Transfers to Off-Budget − Net Lending Outflow (expandable sub-breakdown) ± On-Budget Balance Adjustments = Closing On-Budget Balance`, plus explicit footnote whenever `OffBudgetIncome_M > 0`, defensive drift/unlinked-debt warnings, and Safe to Spend derivation.
+  - **Signed Safe to Spend & Historical Wallet Pills:** `SafeToSpend_M` never clamped (red when negative; overdue prior-month bills excluded with clear indicator). Scrollable Bengali-safe On-Budget wallet pills derive strictly from the selected `monthKey`'s month-end balances (`computeMonthlySummary`), including archived On-Budget wallets only when `balancePaisa !== 0` (muted with `(Archived)`) so visible pills always sum to Hero `On-Budget Balance`.
+  - **Direct Hero CTAs:** `+ Add Money` → `useIncomeDrawer().actions.openNewIncome()`, `Transfer` → `useTransferDrawer().openNewTransfer()`, plus top `New Expense` button and preserved desktop keyboard shortcuts (`N`, `I`, `T`, `/`, `P`, `Esc`).
+  - **Monthly Pulse Row:** `MonthlySavingsCard` shows `Net Savings`, `Savings Rate %` (over `TotalIncome_M`), `Saved`/`Withdrawn` strip, target progress bar + streak badge, `Savings Center` deep-link, and conditional **All-Time Total Wealth & Liquid Savings** strip driven by `appPreferences.showAllTimeSavingsOnHome` (new checkbox toggle added in `More / Settings → General → Accounting Rules`). Paired side-by-side with Phase 8's `GoalAlertCard` (`h-full`).
+- **Module 5 — Savings Center (`/wallets?tab=savings`):**
+  - Added `'savings'` sub-tab to `WalletsView` (keeping Mobile bottom bar strictly at 5 tabs) and replaced the reserved dashed `Savings Center & Sinking Funds` card on `/wallets` Overview with a live summary card (`Net Savings`, `Emergency Fund Runway`, `Total Wealth`, active/over-allocated Sinking Funds badge, and **Open Savings Center** CTA).
+  - **3-Part Wealth Header (`WealthHeader`):** Clean A6 separation between **Liquid Savings**, **Investments**, and **Total Wealth** (+ defensive warning if `conservation.reconciliationDriftPaisa !== 0`).
+  - **Withdrawal Transparency (`WithdrawalTransparencyCard`):** `Saved`, `Withdrawn`, and `Net Savings` with *Liquid* vs *Investments* flow sub-lines, `Savings Rate %` over `TotalIncome_M`, conditional footnotes (direct Off-Budget Income, PRD L157 included/excluded direct repayments, Off-Budget charges/payable repayments, internal `Savings ↔ Investments` moves), target bar, streak badge, and `Transfer` CTA.
+  - **Emergency Fund Runway (`EmergencyRunwayCard`):** Strictly vs `LiquidSavingsBalance` across up to 3 completed months of `Essential` expenses (`—` when 0 completed months; optional `totalWealthRunwayMonths` footnote when Investments exist).
+  - **Sinking Funds CRUD (`SinkingFundsSection` + `CreateSinkingFundDrawer` / `EditSinkingFundDrawer`):** All writes routed via `getDefaultSyncOutbox()`. Live `Unallocated Savings` strictly vs `LiquidSavingsBalance`; non-blocking amber over-allocation warning (never blocks save); `computeProjectedSinkingAllocation` prevents double-counting when editing active goals and leaves active totals untouched when editing archived goals; Move Up/Down reorder, Edit, Archive/Restore, Delete (`ConfirmDialog`).
+  - **Month-by-Month Savings Ledger (`SavingsLedgerSection`):** Newest-month-first (`toReversed()`), highlights active `monthKey`, semantic `<table>` on desktop (`hidden md:block`) transforming to stacked cards on mobile (`md:hidden`) for zero horizontal overflow at `390×844`.
+- **Full Privacy Mask Hygiene:** Every monetary figure, breakdown line, wallet pill, drawer preview, target %, savings rate %, and tone check suppresses numeric/sign leaks when Privacy Mask is ON (verified via SSR `renderToStaticMarkup` test).
+
+### 2. Shared Bento, Layout & Card Tokens (for Phase 10 Analytics Continuity)
+
+Defined in **`src/client/components/bento-tokens.ts`**:
+
+| Token | Value / Usage |
+| :--- | :--- |
+| `BENTO_STACK` | `space-y-5` (vertical cadence between major bento bands) |
+| `BENTO_PULSE_GRID` | `grid grid-cols-1 gap-4 md:grid-cols-2` (2-up summary/chart rows) |
+| `BENTO_LOWER_GRID` | `grid grid-cols-1 gap-4 lg:grid-cols-12` (asymmetric `8/4` desktop split) |
+| `BENTO_WEALTH_GRID` | `grid grid-cols-1 gap-4 sm:grid-cols-3` (3-up KPI/wealth strips) |
+| `BENTO_CARD` | `min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5` |
+| `BENTO_CARD_HERO` | `min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 sm:p-6` |
+| `BENTO_SUBTLE_STRIP` | `rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5` (inner surface separation without nested card borders) |
+| `BENTO_DIVIDER_TOP` | `border-t border-[var(--border-subtle)] pt-3` |
+| `BENTO_HEADING` / `BENTO_META` | `text-sm font-semibold` / `text-xs text-[var(--text-muted)]` |
+| `BENTO_METRIC_HERO` / `BENTO_METRIC_CARD` | `text-3xl sm:text-4xl` / `text-2xl` `font-semibold tracking-tight tabular-nums` |
+
+### 3. New & Modified Key Paths
+
+- **New:** `src/client/components/bento-tokens.ts`, `src/client/features/dashboard/{dashboard-view-model.ts,HeroCard.tsx,HeroBreakdownDrawer.tsx,MonthlySavingsCard.tsx,HomeDashboardView.tsx}`, `src/client/features/savings/{savings-service.ts,WealthHeader.tsx,WithdrawalTransparencyCard.tsx,EmergencyRunwayCard.tsx,SinkingFundDrawer.tsx,SinkingFundsSection.tsx,SavingsLedgerSection.tsx,SavingsCenterView.tsx}`, `tests/unit/dashboard-view-model.test.ts`, `tests/unit/savings-service.test.ts`, `tests/ui/phase9-privacy-mask.test.tsx`, `tests/worker/phase9-sync.test.ts`.
+- **Modified:** `src/client/components/Icons.tsx` (`PiggyBankIcon`, `TrendingUpIcon`), `src/client/hooks/useFinPulseData.ts` (added `useSavingsGoals()`, confirmed `useAccountingSnapshot()` already subscribes to `db.savingsGoals`), `src/client/features/transactions/PinnedSubCategoryTiles.tsx` (`columns?: 'default' | 'two_column'`), `src/client/features/goals/GoalAlertCard.tsx` (`className?`), `src/client/features/wallets/WalletsView.tsx` (`'savings'` tab + live overview card), `src/client/routes/StubViews.tsx` (`HomeDashboardView` + `showAllTimeSavingsOnHome` toggle), `src/client/App.tsx` (`tab=savings` URL parsing), `vitest.config.ts` & `tsconfig.client.json` (wired `tests/ui/**/*.test.tsx` with full DOM/JSX strict type-checking while keeping `tsconfig.node.json` DOM-free).
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client` (incl. `tests/ui`), `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm test` | PASS | **50/50 test files, 196/196 tests** (`unit` + `ui` + `worker` in `workerd`) in `12.01s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`1127.34 KiB`); `index-*.js` `1,089.33 kB` (`271.69 kB` gzip); `sw.js` generated |
+| Static security & purity scans | PASS | `WORKER_LEAK=False`; `SRC_EVAL_HITS=0`; `FILES_SCANNED=261 SECRET_HITS=0` |
+| `web-design-guidelines` static review | PASS | Semantic pill `<ul>/<li>/<button>`, `<dt>` structure, `min-w-0` grid guards, `Liquid`/`Inv` clarity, solid card surface contrast |
+
+### 5. Known Caveats & Hooks Ready for Phases 10–11
+
+- **Bundle size / code-splitting note:** `dist/client/assets/index-*.js` is now `1,089.33 kB` (`271.69 kB` gzip). Phase 10 MUST code-split Chart.js cleanly (`React.lazy` / dynamic import) while ensuring `vite-plugin-pwa` precaches the chart chunk for 100% offline launch.
+- **Zero schema migrations:** `DEXIE_SCHEMA_VERSION = 1` and D1 Drizzle migrations remain unchanged (`savings_goals` and `app_preferences.show_all_time_savings_on_home` already existed from Phase 1).
+- **Hooks Ready:**
+  - **Phase 10 (Offline Analytics):** Import shared layout/card classes from `src/client/components/bento-tokens.ts`; reuse `useAccountingSnapshot()`, `computeFullAccountingState`, `usePrivacyMask()`, `<MoneyAmount />`, and Phase 6's `<TransactionRow />` for tap-to-drill lists.
+  - **Phase 11 (Trash, PIN, Backup & Consolidated Settings):** `softDeleteSavingsGoal` tombstones (`deletedAt !== null`) are ready for 30-day Trash listing/restoration alongside transactions; `appPreferences.showAllTimeSavingsOnHome` and `savingsGoals` are already included in `SYNC_ENTITY_ORDER` and `syncedSnapshotV1Schema`.

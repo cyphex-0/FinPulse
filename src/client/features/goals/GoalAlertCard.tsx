@@ -63,6 +63,7 @@ export function OverspendStatusBadge({ badge }: { badge: OverspendBadgeDescripto
 
 export interface GoalAlertCardProps {
   onManageGoals?: () => void;
+  className?: string;
 }
 
 /**
@@ -70,7 +71,7 @@ export interface GoalAlertCardProps {
  * Displays tiered alerts (<80% Emerald, 80-100% Amber + Safe Daily Spend, >100% Red Alert),
  * Neutralization badge & trigger, Savings Target progress, and dual Budget Streak badges.
  */
-export function GoalAlertCard({ onManageGoals }: GoalAlertCardProps) {
+export function GoalAlertCard({ onManageGoals, className = '' }: GoalAlertCardProps) {
   const {
     state: { monthKey, monthLabel },
   } = useMonth();
@@ -107,7 +108,7 @@ export function GoalAlertCard({ onManageGoals }: GoalAlertCardProps) {
     <>
       <section
         aria-labelledby="goal-alert-card-title"
-        className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5"
+        className={`space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 ${className}`.trim()}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

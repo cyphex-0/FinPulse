@@ -110,6 +110,7 @@ function WorkspaceRouter() {
   const focusRuleId = parsedSearch.get('rule');
   const rawWalletsTab = parsedSearch.get('tab');
   const walletsTab: WalletsSubTab =
+    rawWalletsTab === 'savings' ||
     rawWalletsTab === 'tuition' ||
     rawWalletsTab === 'receivables' ||
     rawWalletsTab === 'payables' ||

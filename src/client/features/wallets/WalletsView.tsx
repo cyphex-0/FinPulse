@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
 import { computeTuitionBoard } from '../../../shared/accounting/analytics-and-tuition';
-import { computeNetWorth } from '../../../shared/accounting/ledger-and-balances';
+import {
+  computeMonthlyCashflowAndSavings,
+  computeNetWorth,
+} from '../../../shared/accounting/ledger-and-balances';
+import {
+  computeEmergencyRunway,
+  computeSinkingFunds,
+} from '../../../shared/accounting/savings-health';
 import { sumPaisa, type Paisa } from '../../../shared/money';
 import type { Wallet } from '../../../shared/schema';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -36,6 +43,8 @@ import {
   softDeleteTransferWithFeeCascade,
 } from '../transfers/transfer-service';
 import { useUndoToast } from '../transactions/undo-toast-context';
+import { SavingsCenterView } from '../savings/SavingsCenterView';
+import { formatRunwayMonths } from '../savings/savings-service';
 import { TuitionBoardView } from '../tuition/TuitionBoardView';
 import { ReconcileWalletDrawer } from './ReconcileWalletDrawer';
 import { CreateWalletDrawer, EditWalletDrawer } from './WalletDrawer';
@@ -46,10 +55,12 @@ import {
   unarchiveWallet,
 } from './wallet-service';
 
-export type WalletsSubTab = 'overview' | 'tuition' | 'receivables' | 'payables' | 'settled';
+export type WalletsSubTab =
+  'overview' | 'savings' | 'tuition' | 'receivables' | 'payables' | 'settled';
 
 const WALLET_TABS: readonly { id: WalletsSubTab; label: string }[] = [
   { id: 'overview', label: 'Wallets' },
+  { id: 'savings', label: 'Savings' },
   { id: 'tuition', label: 'Tuition' },
   { id: 'receivables', label: 'Receivables' },
   { id: 'payables', label: 'Payables' },
@@ -234,6 +245,7 @@ export function WalletsView({
   onClearFocus,
   onOpenCategories,
   onOpenSettings,
+  onOpenGoals,
   onSearchHistory,
 }: {
   activeTab?: WalletsSubTab;
@@ -244,6 +256,7 @@ export function WalletsView({
   onClearFocus?: () => void;
   onOpenCategories: () => void;
   onOpenSettings?: () => void;
+  onOpenGoals?: () => void;
   onSearchHistory?: (query: string) => void;
 }) {
   const {
@@ -290,6 +303,17 @@ export function WalletsView({
     [snapshot, monthKey],
   );
   const tuitionBoard = useMemo(() => computeTuitionBoard(snapshot, monthKey), [snapshot, monthKey]);
+  const savingsOverview = useMemo(() => {
+    const cashflow = computeMonthlyCashflowAndSavings(snapshot, monthKey);
+    const runway = computeEmergencyRunway(snapshot, monthKey);
+    const sinkingFunds = computeSinkingFunds(snapshot, monthKey);
+    return {
+      netSavingsPaisa: cashflow.savings.netSavingsPaisa,
+      runwayMonths: runway.runwayMonths,
+      isOverAllocated: sinkingFunds.isOverAllocated,
+      goalCount: sinkingFunds.goals.length,
+    };
+  }, [snapshot, monthKey]);
   const liveDebtSummary = useMemo(() => {
     const partitioned = partitionContactsByStatus(snapshot.contacts, snapshot.debtEntries);
     return {
@@ -562,7 +586,9 @@ export function WalletsView({
         })}
       </div>
 
-      {currentTab === 'tuition' ? (
+      {currentTab === 'savings' ? (
+        <SavingsCenterView {...(onOpenGoals !== undefined ? { onOpenGoals } : {})} />
+      ) : currentTab === 'tuition' ? (
         <TuitionBoardView
           focusStudentId={focusStudentId}
           {...(onSearchHistory !== undefined ? { onSearchHistoryForStudent: onSearchHistory } : {})}
@@ -957,16 +983,66 @@ export function WalletsView({
             </section>
 
             <section
-              aria-label="Savings center and sinking funds section"
-              className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
+              aria-label="Savings center and sinking funds summary"
+              className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5"
             >
-              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Savings Center &amp; Sinking Funds
-              </h2>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                Reserved for Withdrawal Transparency, Month-by-Month Savings Ledger, Sinking Funds,
-                and Emergency Fund Runway (Phase 9).
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Savings Center &amp; Sinking Funds
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('savings');
+                  }}
+                  className="text-xs font-semibold text-[var(--accent)] hover:underline"
+                >
+                  Open Savings Center
+                </button>
+              </div>
+              <dl className="space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Net Savings ({monthLabel})</dt>
+                  <dd>
+                    <MoneyAmount
+                      paisa={savingsOverview.netSavingsPaisa}
+                      className={`font-semibold ${
+                        savingsOverview.netSavingsPaisa < 0
+                          ? 'text-[var(--status-rose-fg)]'
+                          : savingsOverview.netSavingsPaisa > 0
+                            ? 'text-[var(--status-emerald-fg)]'
+                            : 'text-[var(--text-primary)]'
+                      }`}
+                    />
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Emergency Fund Runway</dt>
+                  <dd className="font-semibold text-[var(--text-primary)] tabular-nums">
+                    {formatRunwayMonths(savingsOverview.runwayMonths)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Total Wealth</dt>
+                  <dd>
+                    <MoneyAmount
+                      paisa={netWorth.totalWealthSavingsPaisa}
+                      className="font-semibold text-[var(--text-primary)]"
+                    />
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Sinking Funds</dt>
+                  <dd className="font-medium text-[var(--text-secondary)] tabular-nums">
+                    {String(savingsOverview.goalCount)} active
+                    {savingsOverview.isOverAllocated ? (
+                      <span className="ml-1.5 rounded bg-[var(--status-amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-amber-fg)]">
+                        Over-allocated
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              </dl>
             </section>
           </div>
         </>

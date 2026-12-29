@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useAuth } from '../auth/auth-context';
 import {
   AlertCircleIcon,
@@ -7,34 +7,22 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
-  PlusIcon,
   ShieldIcon,
   SunIcon,
 } from '../components/Icons';
 import { MoneyAmount } from '../components/MoneyAmount';
 import { CategoriesView } from '../features/categories/CategoriesView';
-import { GoalAlertCard } from '../features/goals/GoalAlertCard';
+import { HomeDashboardView } from '../features/dashboard/HomeDashboardView';
 import { GoalsView } from '../features/goals/GoalsView';
 import { HistoryView } from '../features/history/HistoryView';
 import { updateIncludeDirectRepaymentsInMonthlySavings } from '../features/income/income-service';
 import { useOnboarding } from '../features/onboarding/onboarding-context';
 import { RecurringView } from '../features/recurring/RecurringView';
-import { UpcomingBillsTuitionStrip } from '../features/recurring/UpcomingBillsTuitionStrip';
-import { ReminderBannerContainer } from '../features/reminders/ReminderBannerContainer';
 import { RemindersSettingsView } from '../features/reminders/RemindersSettingsView';
 import { useReviewRitual } from '../features/review/review-context';
-import { ReviewRitualCard } from '../features/review/ReviewRitualCard';
-import { PinnedSubCategoryTiles } from '../features/transactions/PinnedSubCategoryTiles';
-import { useQuickAdd } from '../features/transactions/quick-add-context';
-import { QuickTemplatesStrip } from '../features/transactions/QuickTemplatesStrip';
+import { updateShowAllTimeSavingsOnHome } from '../features/savings/savings-service';
 import { WalletsView, type WalletsSubTab } from '../features/wallets/WalletsView';
-import {
-  useCategories,
-  useQuickTemplates,
-  useTransactions,
-  useTransactionSplits,
-  useWallets,
-} from '../hooks/useFinPulseData';
+import { useWallets } from '../hooks/useFinPulseData';
 import { useMonth } from '../month/month-context';
 import { usePreferences } from '../preferences/preferences-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
@@ -115,7 +103,9 @@ function SettingsView({
     actions: { openReview },
   } = useReviewRitual();
   const [acctError, setAcctError] = useState<string | null>(null);
+  const [homeSavingsError, setHomeSavingsError] = useState<string | null>(null);
   const includeDirectRepayments = preferences?.includeDirectRepaymentsInMonthlySavings ?? false;
+  const showAllTimeSavingsOnHome = preferences?.showAllTimeSavingsOnHome ?? false;
 
   const statusText =
     status === 'authenticated'
@@ -373,9 +363,9 @@ function SettingsView({
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+          <div className="space-y-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
             <h2 className="text-base font-semibold text-[var(--text-primary)]">Accounting Rules</h2>
-            <label className="mt-3 flex cursor-pointer items-start gap-3">
+            <label className="flex cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
                 name="includeDirectRepaymentsInMonthlySavings"
@@ -407,10 +397,50 @@ function SettingsView({
               </span>
             </label>
             {acctError !== null ? (
-              <p role="alert" className="mt-2.5 text-xs text-[var(--status-rose-fg)]">
+              <p role="alert" className="text-xs text-[var(--status-rose-fg)]">
                 {acctError}
               </p>
             ) : null}
+
+            <div className="border-t border-[var(--border-subtle)] pt-4">
+              <label className="flex cursor-pointer items-start gap-3">
+                <input
+                  type="checkbox"
+                  name="showAllTimeSavingsOnHome"
+                  checked={showAllTimeSavingsOnHome}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setHomeSavingsError(null);
+                    void updateShowAllTimeSavingsOnHome(
+                      getDefaultSyncOutbox(),
+                      getAppDb(),
+                      next,
+                    ).catch((err: unknown) => {
+                      setHomeSavingsError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Unable to save Home Dashboard preference.',
+                      );
+                    });
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium text-[var(--text-primary)]">
+                    Show All-Time Total Savings &amp; Wealth on Home Dashboard
+                  </span>
+                  <span className="mt-1 block max-w-[65ch] text-xs leading-relaxed text-[var(--text-muted)]">
+                    Displays your cumulative Total Wealth and Liquid Savings inside the Home Savings
+                    card alongside This Month’s Savings.
+                  </span>
+                </span>
+              </label>
+              {homeSavingsError !== null ? (
+                <p role="alert" className="mt-2 text-xs text-[var(--status-rose-fg)]">
+                  {homeSavingsError}
+                </p>
+              ) : null}
+            </div>
           </div>
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
@@ -452,109 +482,6 @@ function SettingsView({
   );
 }
 
-function HomeQuickLogView({
-  onOpenCategories,
-  onOpenGoals,
-  onOpenRecurring,
-  onOpenTuition,
-  onOpenReminders,
-}: {
-  onOpenCategories: () => void;
-  onOpenGoals: () => void;
-  onOpenRecurring: () => void;
-  onOpenTuition: () => void;
-  onOpenReminders: () => void;
-}) {
-  const { data: wallets } = useWallets();
-  const { data: categories } = useCategories();
-  const { data: transactions } = useTransactions();
-  const { data: splits } = useTransactionSplits();
-  const { data: templates } = useQuickTemplates();
-  const {
-    actions: { openNewExpense },
-  } = useQuickAdd();
-
-  const tagSuggestions = useMemo(() => {
-    const set = new Set<string>();
-    for (const tx of transactions) {
-      for (const tag of tx.tags) set.add(tag);
-    }
-    for (const sp of splits) {
-      for (const tag of sp.tags) set.add(tag);
-    }
-    return [...set].sort();
-  }, [transactions, splits]);
-
-  return (
-    <section className="space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">Home</h1>
-          <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-            Quick daily logging, monthly goals, upcoming bills, and offline reminders. The full Home
-            Dashboard bento arrives in Phase 9.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            openNewExpense();
-          }}
-          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
-        >
-          <PlusIcon className="h-4 w-4" />
-          <span>New Expense</span>
-        </button>
-      </div>
-
-      {/* Phase 8 Exported Dashboard-Ready Slots (mounted directly inside Phase 9 bento) */}
-      <ReminderBannerContainer onOpenBackupSettings={onOpenReminders} />
-      <ReviewRitualCard />
-      <GoalAlertCard onManageGoals={onOpenGoals} />
-
-      {/* Minimal Phase 6 Quick Daily Logging card (Phase 9 mounts these directly in the bento) */}
-      <div className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Quick Daily Logging</h2>
-          <span className="text-xs text-[var(--text-muted)]">
-            Press{' '}
-            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
-              N
-            </kbd>{' '}
-            for New Expense ·{' '}
-            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
-              /
-            </kbd>{' '}
-            to search
-          </span>
-        </div>
-
-        <PinnedSubCategoryTiles
-          categories={categories}
-          wallets={wallets}
-          transactions={transactions}
-          splits={splits}
-          onManageCategories={onOpenCategories}
-        />
-
-        <div className="border-t border-[var(--border-subtle)] pt-4">
-          <QuickTemplatesStrip
-            templates={templates}
-            wallets={wallets}
-            categories={categories}
-            tagSuggestions={tagSuggestions}
-          />
-        </div>
-      </div>
-
-      <UpcomingBillsTuitionStrip
-        onManageRecurring={onOpenRecurring}
-        onOpenTuition={onOpenTuition}
-      />
-    </section>
-  );
-}
-
 export function RouteContent({
   routeId,
   settingsSection,
@@ -579,7 +506,7 @@ export function RouteContent({
   switch (routeId) {
     case 'home':
       return (
-        <HomeQuickLogView
+        <HomeDashboardView
           onOpenCategories={() => {
             onNavigate('settings', { section: 'categories', rule: null });
           }}
@@ -590,10 +517,16 @@ export function RouteContent({
             onNavigate('settings', { section: 'recurring', rule: null });
           }}
           onOpenTuition={() => {
-            onNavigate('wallets', { tab: 'tuition' });
+            onNavigate('wallets', { tab: 'tuition', student: null, contact: null, debt: null });
           }}
           onOpenReminders={() => {
             onNavigate('settings', { section: 'reminders', rule: null });
+          }}
+          onOpenWallets={() => {
+            onNavigate('wallets', { tab: null, student: null, contact: null, debt: null });
+          }}
+          onOpenSavings={() => {
+            onNavigate('wallets', { tab: 'savings', student: null, contact: null, debt: null });
           }}
         />
       );
@@ -630,10 +563,13 @@ export function RouteContent({
             });
           }}
           onOpenCategories={() => {
-            onNavigate('settings', { section: 'categories' });
+            onNavigate('settings', { section: 'categories', rule: null });
           }}
           onOpenSettings={() => {
             onNavigate('settings');
+          }}
+          onOpenGoals={() => {
+            onNavigate('settings', { section: 'goals', rule: null });
           }}
           onSearchHistory={(query) => {
             onNavigate('history', { q: query, range: 'all' });

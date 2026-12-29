@@ -14,7 +14,7 @@ export default defineConfig(async () => {
           test: {
             name: 'unit',
             environment: 'node',
-            include: ['tests/unit/**/*.test.ts'],
+            include: ['tests/unit/**/*.test.ts', 'tests/ui/**/*.test.tsx'],
           },
         },
         {
