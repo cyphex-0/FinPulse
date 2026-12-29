@@ -13,9 +13,17 @@ import {
 } from '../components/Icons';
 import { MoneyAmount } from '../components/MoneyAmount';
 import { CategoriesView } from '../features/categories/CategoriesView';
+import { GoalAlertCard } from '../features/goals/GoalAlertCard';
+import { GoalsView } from '../features/goals/GoalsView';
 import { HistoryView } from '../features/history/HistoryView';
 import { updateIncludeDirectRepaymentsInMonthlySavings } from '../features/income/income-service';
 import { useOnboarding } from '../features/onboarding/onboarding-context';
+import { RecurringView } from '../features/recurring/RecurringView';
+import { UpcomingBillsTuitionStrip } from '../features/recurring/UpcomingBillsTuitionStrip';
+import { ReminderBannerContainer } from '../features/reminders/ReminderBannerContainer';
+import { RemindersSettingsView } from '../features/reminders/RemindersSettingsView';
+import { useReviewRitual } from '../features/review/review-context';
+import { ReviewRitualCard } from '../features/review/ReviewRitualCard';
 import { PinnedSubCategoryTiles } from '../features/transactions/PinnedSubCategoryTiles';
 import { useQuickAdd } from '../features/transactions/quick-add-context';
 import { QuickTemplatesStrip } from '../features/transactions/QuickTemplatesStrip';
@@ -37,7 +45,7 @@ import { useSyncBootstrap } from '../sync/sync-context';
 import { useTheme } from '../theme/theme-context';
 import type { AppRouteId } from './route-config';
 
-export type SettingsSection = 'general' | 'categories';
+export type SettingsSection = 'general' | 'categories' | 'recurring' | 'goals' | 'reminders';
 
 const PRIVACY_PREVIEW_PAISA = 1250000; // ৳12,500 sample strictly for masking verification
 
@@ -80,9 +88,11 @@ function StubRoutePanel({
 
 function SettingsView({
   section,
+  focusRuleId,
   onSelectSection,
 }: {
   section: SettingsSection;
+  focusRuleId: string | null;
   onSelectSection: (section: SettingsSection) => void;
 }) {
   const {
@@ -101,6 +111,9 @@ function SettingsView({
   const { preferences } = usePreferences();
   const bootstrap = useSyncBootstrap();
   const { openOnboarding } = useOnboarding();
+  const {
+    actions: { openReview },
+  } = useReviewRitual();
   const [acctError, setAcctError] = useState<string | null>(null);
   const includeDirectRepayments = preferences?.includeDirectRepaymentsInMonthlySavings ?? false;
 
@@ -128,12 +141,15 @@ function SettingsView({
         <div
           role="tablist"
           aria-label="Settings sections"
-          className="inline-flex gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1"
+          className="inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1"
         >
           {(
             [
               { id: 'general', label: 'General' },
               { id: 'categories', label: 'Categories' },
+              { id: 'recurring', label: 'Recurring' },
+              { id: 'goals', label: 'Goals' },
+              { id: 'reminders', label: 'Reminders' },
             ] as const
           ).map((tab) => {
             const active = section === tab.id;
@@ -146,7 +162,7 @@ function SettingsView({
                 onClick={() => {
                   onSelectSection(tab.id);
                 }}
-                className={`h-8 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
@@ -161,6 +177,12 @@ function SettingsView({
 
       {section === 'categories' ? (
         <CategoriesView />
+      ) : section === 'recurring' ? (
+        <RecurringView focusRuleId={focusRuleId} />
+      ) : section === 'goals' ? (
+        <GoalsView />
+      ) : section === 'reminders' ? (
+        <RemindersSettingsView />
       ) : (
         <>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -395,22 +417,33 @@ function SettingsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                  Upcoming Modules
+                  Upcoming Modules &amp; Shortcuts
                 </h2>
                 <p className="mt-1.5 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-                  Recurring rules, reminders, 30-day Trash, local PIN lock, portable JSON/CSV
-                  backups, and Google Drive snapshots plug into this tab across Phases 8–12.
+                  30-day Trash, local PIN lock, portable JSON/CSV backups, and Google Drive
+                  snapshots plug into this tab across Phases 11–12.
                 </p>
               </div>
-              {walletsLoaded && wallets.length === 0 && bootstrap.completed ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={openOnboarding}
-                  className="h-9 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                  onClick={() => {
+                    openReview();
+                  }}
+                  className="h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-3.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
                 >
-                  Run Setup Wizard
+                  Open Review Ritual
                 </button>
-              ) : null}
+                {walletsLoaded && wallets.length === 0 && bootstrap.completed ? (
+                  <button
+                    type="button"
+                    onClick={openOnboarding}
+                    className="h-9 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                  >
+                    Run Setup Wizard
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
         </>
@@ -419,7 +452,19 @@ function SettingsView({
   );
 }
 
-function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }) {
+function HomeQuickLogView({
+  onOpenCategories,
+  onOpenGoals,
+  onOpenRecurring,
+  onOpenTuition,
+  onOpenReminders,
+}: {
+  onOpenCategories: () => void;
+  onOpenGoals: () => void;
+  onOpenRecurring: () => void;
+  onOpenTuition: () => void;
+  onOpenReminders: () => void;
+}) {
   const { data: wallets } = useWallets();
   const { data: categories } = useCategories();
   const { data: transactions } = useTransactions();
@@ -446,8 +491,8 @@ function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">Home</h1>
           <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-            Quick daily expense logging and 1-tap templates. The full Home Dashboard bento arrives
-            in Phase 9.
+            Quick daily logging, monthly goals, upcoming bills, and offline reminders. The full Home
+            Dashboard bento arrives in Phase 9.
           </p>
         </div>
         <button
@@ -461,6 +506,11 @@ function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }
           <span>New Expense</span>
         </button>
       </div>
+
+      {/* Phase 8 Exported Dashboard-Ready Slots (mounted directly inside Phase 9 bento) */}
+      <ReminderBannerContainer onOpenBackupSettings={onOpenReminders} />
+      <ReviewRitualCard />
+      <GoalAlertCard onManageGoals={onOpenGoals} />
 
       {/* Minimal Phase 6 Quick Daily Logging card (Phase 9 mounts these directly in the bento) */}
       <div className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
@@ -496,6 +546,11 @@ function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }
           />
         </div>
       </div>
+
+      <UpcomingBillsTuitionStrip
+        onManageRecurring={onOpenRecurring}
+        onOpenTuition={onOpenTuition}
+      />
     </section>
   );
 }
@@ -503,6 +558,7 @@ function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }
 export function RouteContent({
   routeId,
   settingsSection,
+  focusRuleId = null,
   walletsTab = 'overview',
   focusStudentId = null,
   focusContactId = null,
@@ -512,6 +568,7 @@ export function RouteContent({
 }: {
   routeId: AppRouteId;
   settingsSection: SettingsSection;
+  focusRuleId?: string | null;
   walletsTab?: WalletsSubTab;
   focusStudentId?: string | null;
   focusContactId?: string | null;
@@ -524,7 +581,19 @@ export function RouteContent({
       return (
         <HomeQuickLogView
           onOpenCategories={() => {
-            onNavigate('settings', { section: 'categories' });
+            onNavigate('settings', { section: 'categories', rule: null });
+          }}
+          onOpenGoals={() => {
+            onNavigate('settings', { section: 'goals', rule: null });
+          }}
+          onOpenRecurring={() => {
+            onNavigate('settings', { section: 'recurring', rule: null });
+          }}
+          onOpenTuition={() => {
+            onNavigate('wallets', { tab: 'tuition' });
+          }}
+          onOpenReminders={() => {
+            onNavigate('settings', { section: 'reminders', rule: null });
           }}
         />
       );
@@ -575,8 +644,12 @@ export function RouteContent({
       return (
         <SettingsView
           section={settingsSection}
+          focusRuleId={focusRuleId}
           onSelectSection={(nextSection) => {
-            onNavigate('settings', { section: nextSection === 'general' ? null : nextSection });
+            onNavigate('settings', {
+              section: nextSection === 'general' ? null : nextSection,
+              rule: null,
+            });
           }}
         />
       );

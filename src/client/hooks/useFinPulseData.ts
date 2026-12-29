@@ -9,6 +9,8 @@ import type {
   DebtEntry,
   MonthlyGoal,
   QuickTemplate,
+  RecurringOccurrence,
+  RecurringRule,
   Transaction,
   TransactionSplit,
   TuitionStudent,
@@ -30,6 +32,9 @@ const EMPTY_REALLOCATIONS: readonly CategoryReallocation[] = [];
 const EMPTY_TUITION_STUDENTS: readonly TuitionStudent[] = [];
 const EMPTY_CONTACTS: readonly Contact[] = [];
 const EMPTY_DEBT_ENTRIES: readonly DebtEntry[] = [];
+const EMPTY_RECURRING_RULES: readonly RecurringRule[] = [];
+const EMPTY_RECURRING_OCCURRENCES: readonly RecurringOccurrence[] = [];
+const EMPTY_MONTHLY_GOALS: readonly MonthlyGoal[] = [];
 
 const EMPTY_SNAPSHOT: AccountingSnapshot = {
   wallets: [],
@@ -171,6 +176,42 @@ export function useMonthlyGoal(monthKey: MonthKey): LiveQueryState<MonthlyGoal |
     return { data: null, isLoaded: false };
   }
   return { data: row, isLoaded: true };
+}
+
+export function useMonthlyGoals(): LiveQueryState<readonly MonthlyGoal[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.monthlyGoals.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_MONTHLY_GOALS, isLoaded: false };
+  }
+  return {
+    data: rows.filter((g) => g.deletedAt === null),
+    isLoaded: true,
+  };
+}
+
+export function useRecurringRules(): LiveQueryState<readonly RecurringRule[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.recurringRules.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_RECURRING_RULES, isLoaded: false };
+  }
+  return {
+    data: rows.filter((r) => r.deletedAt === null).sort((a, b) => a.title.localeCompare(b.title)),
+    isLoaded: true,
+  };
+}
+
+export function useRecurringOccurrences(): LiveQueryState<readonly RecurringOccurrence[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.recurringOccurrences.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_RECURRING_OCCURRENCES, isLoaded: false };
+  }
+  return {
+    data: rows.filter((o) => o.deletedAt === null),
+    isLoaded: true,
+  };
 }
 
 export function useAccountingSnapshot(): LiveQueryState<AccountingSnapshot> {

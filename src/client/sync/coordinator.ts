@@ -282,6 +282,12 @@ export function createSyncCoordinator(options: SyncCoordinatorOptions): SyncCoor
             ? [o.canonicalRecord.table]
             : [],
         ),
+        // Allow cleaning up an orphaned auto_deduct tx if a remote `skipped` occurrence wins.
+        ...(outcomes.some(
+          (o) => o.status === 'unique_conflict' && o.table === 'recurringOccurrences',
+        )
+          ? (['transactions'] as const)
+          : []),
       ]),
     ].map((t) => getDexieTable(db, t));
 
@@ -333,10 +339,55 @@ export function createSyncCoordinator(options: SyncCoordinatorOptions): SyncCoor
         }
 
         if (outcome.status === 'unique_conflict') {
+          const canonical = outcome.canonicalRecord;
+          // Cross-device Skip vs. Auto-Deduct race safeguard:
+          // If remote `skipped` occurrence wins while local losing occurrence had linked an
+          // auto-deducted transaction just accepted in D1, soft-delete that orphan tx and queue
+          // a trailing push so D1 and all devices converge cleanly to the skipped state.
+          if (
+            outcome.table === 'recurringOccurrences' &&
+            canonical.table === 'recurringOccurrences' &&
+            canonical.record.status === 'skipped'
+          ) {
+            const losingOcc = await db.recurringOccurrences.get(outcome.id);
+            if (
+              losingOcc?.linkedTransactionId !== null &&
+              losingOcc?.linkedTransactionId !== undefined
+            ) {
+              const orphanTx = await db.transactions.get(losingOcc.linkedTransactionId);
+              if (
+                orphanTx !== undefined &&
+                orphanTx.deletedAt === null &&
+                orphanTx.recurringRuleId === canonical.record.ruleId &&
+                orphanTx.recurringCycleKey === canonical.record.cycleKey
+              ) {
+                const orphanUpdatedAt = new Date(
+                  Math.max(Date.parse(nowIso), Date.parse(orphanTx.updatedAt) + 1),
+                ).toISOString();
+                const updatedOrphan = {
+                  ...orphanTx,
+                  deletedAt: orphanUpdatedAt,
+                  updatedAt: orphanUpdatedAt,
+                };
+                await db.transactions.put(updatedOrphan);
+                await db.localState.put({
+                  key: makeDirtyKey('transactions', orphanTx.id),
+                  value: {
+                    table: 'transactions',
+                    id: orphanTx.id,
+                    updatedAt: orphanUpdatedAt,
+                    mutationToken: crypto.randomUUID(),
+                  },
+                  updatedAt: orphanUpdatedAt,
+                });
+                rerunTrigger = rerunTrigger ?? 'online';
+              }
+            }
+          }
+
           // Atomic delete-losing-UUID -> put-canonical prevents IndexedDB ConstraintError.
           // Never overwrite an unpushed dirty edit sitting on the canonical winning UUID.
           await getDexieTable(db, outcome.table).delete(outcome.id);
-          const canonical = outcome.canonicalRecord;
           const canonicalDirty = await db.localState.get(
             makeDirtyKey(canonical.table, canonical.record.id),
           );

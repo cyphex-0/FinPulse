@@ -6,6 +6,7 @@ import type {
 } from '../../../shared/accounting/types';
 import {
   clampDayToMonth,
+  diffDaysLocal,
   isValidMonthKey,
   type LocalDate,
   type MonthKey,
@@ -64,8 +65,6 @@ export interface PendingTuitionSummary {
   pendingTotalPaisa: Paisa;
 }
 
-const MS_PER_DAY = 86_400_000;
-
 function normalizeStudentName(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
@@ -90,14 +89,6 @@ function cleanNote(note: string | null | undefined): string | null {
   }
   const trimmed = note.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-function diffDaysLocal(targetDate: LocalDate, fromDate: LocalDate): number {
-  const [ty, tm, td] = targetDate.split('-').map(Number);
-  const [fy, fm, fd] = fromDate.split('-').map(Number);
-  const tUtc = Date.UTC(ty ?? 0, (tm ?? 1) - 1, td ?? 1);
-  const fUtc = Date.UTC(fy ?? 0, (fm ?? 1) - 1, fd ?? 1);
-  return Math.round((tUtc - fUtc) / MS_PER_DAY);
 }
 
 /**

@@ -7,14 +7,16 @@ import {
 } from '../../shared/constants';
 import type { FormatBdtOptions } from '../../shared/format';
 import type { AppPreferences } from '../../shared/schema';
-import { utcToLocalDate, type LocalDate } from '../../shared/calendar';
+import { utcToLocalDate, utcToLocalTimeHHMM, type LocalDate } from '../../shared/calendar';
 
 export interface PreferencesContextValue {
   preferences: AppPreferences | null;
   hasSyncedPreferences: boolean;
   formatOptions: FormatBdtOptions;
   timeZone: string;
+  nowMs: number;
   todayLocalDate: LocalDate;
+  localTimeHHMM: string;
 }
 
 export const DEFAULT_FORMAT_OPTIONS: FormatBdtOptions = {
@@ -30,11 +32,14 @@ export function usePreferences(): PreferencesContextValue {
   if (ctx !== null) {
     return ctx;
   }
+  const nowMs = Date.now();
   return {
     preferences: null,
     hasSyncedPreferences: false,
     formatOptions: DEFAULT_FORMAT_OPTIONS,
     timeZone: DEFAULT_TIMEZONE,
-    todayLocalDate: utcToLocalDate(Date.now(), DEFAULT_TIMEZONE),
+    nowMs,
+    todayLocalDate: utcToLocalDate(nowMs, DEFAULT_TIMEZONE),
+    localTimeHHMM: utcToLocalTimeHHMM(nowMs, DEFAULT_TIMEZONE),
   };
 }

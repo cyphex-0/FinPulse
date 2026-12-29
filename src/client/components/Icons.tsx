@@ -515,3 +515,69 @@ export function ExternalLinkIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function BellIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </BaseIcon>
+  );
+}
+
+export function RepeatIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m17 2 4 4-4 4" />
+      <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+      <path d="m7 22-4-4 4-4" />
+      <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+    </BaseIcon>
+  );
+}
+
+export function TargetIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1.25" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function FlameIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M12 22c4 0 7-3 7-7 0-2.8-1.6-5.2-3.3-6.8-.3 1.4-1 2.5-2.1 3.1.2-2.9-.8-6-3.1-8.3-.2 2.9-1.7 5-3.4 6.8C5.8 11.2 5 13 5 15c0 4 3 7 7 7Z" />
+    </BaseIcon>
+  );
+}
+
+export function AlertTriangleIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+      <path d="M12 9v4" />
+      <circle cx="12" cy="17" r="0.75" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function SkipForwardIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m5 4 10 8-10 8V4Z" />
+      <path d="M19 5v14" />
+    </BaseIcon>
+  );
+}
+
+export function CheckCheckIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M18 6 7 17l-5-5" />
+      <path d="m22 10-7.5 7.5L13 16" />
+    </BaseIcon>
+  );
+}

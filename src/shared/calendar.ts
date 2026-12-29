@@ -247,6 +247,13 @@ export function addDaysToLocalDate(localDate: LocalDate, days: number): LocalDat
   return utcEpochDayToLocalDate(localDateToUtcEpochDay(localDate) + days);
 }
 
+/**
+ * Signed whole-day difference `targetDate - fromDate` in calendar days.
+ */
+export function diffDaysLocal(targetDate: LocalDate, fromDate: LocalDate): number {
+  return localDateToUtcEpochDay(targetDate) - localDateToUtcEpochDay(fromDate);
+}
+
 export function compareMonthKeys(a: MonthKey, b: MonthKey): number {
   return monthKeyToIndex(a) - monthKeyToIndex(b);
 }

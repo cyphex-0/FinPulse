@@ -868,7 +868,8 @@ export function EditTransactionDrawer({
   const { preferences } = usePreferences();
   const { showUndoToast } = useUndoToast();
   const { data: debtEntries } = useDebtEntries();
-  const { onInspectLinkedDebt, onInspectLinkedTuition } = useTransactionLinkCallbacks();
+  const { onInspectLinkedDebt, onInspectLinkedTuition, onInspectLinkedRecurring } =
+    useTransactionLinkCallbacks();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submittingRef = useRef(false);
@@ -1045,6 +1046,30 @@ export function EditTransactionDrawer({
               className="shrink-0 font-semibold underline"
             >
               View Student
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tx.recurringRuleId !== null ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--status-slate-border)] bg-[var(--status-slate-bg)] px-3.5 py-2.5 text-xs text-[var(--status-slate-fg)]">
+          <p className="min-w-0 flex-1">
+            Linked recurring bill (cycle {tx.recurringCycleKey ?? '—'}) — editing keeps the cycle
+            amount synced; deleting skips auto-deduct cycles or reopens manual reserves.
+          </p>
+          {onInspectLinkedRecurring !== undefined ? (
+            <button
+              type="button"
+              onClick={() => {
+                const rid = tx.recurringRuleId;
+                if (rid !== null) {
+                  onClose();
+                  onInspectLinkedRecurring(rid);
+                }
+              }}
+              className="shrink-0 font-semibold underline"
+            >
+              View Rule
             </button>
           ) : null}
         </div>

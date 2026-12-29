@@ -8,6 +8,9 @@ import { SyncStatusControl } from './components/SyncStatusControl';
 import { partitionContactsByStatus } from './features/debts/debt-service';
 import { IncomeDrawerProvider } from './features/income/IncomeDrawerProvider';
 import { OnboardingGate } from './features/onboarding/OnboardingGate';
+import { RecurringProvider } from './features/recurring/RecurringProvider';
+import { ReminderEngineProvider } from './features/reminders/ReminderEngineProvider';
+import { ReviewRitualProvider } from './features/review/ReviewRitualProvider';
 import { QuickAddProvider } from './features/transactions/QuickAddProvider';
 import {
   TransactionLinksContext,
@@ -22,7 +25,7 @@ import { PreferencesProvider } from './preferences/PreferencesProvider';
 import { useDocumentTitle } from './privacy/privacy-context';
 import { PrivacyMaskProvider } from './privacy/PrivacyMaskProvider';
 import { getRouteDefinition, resolveRouteId, type AppRouteId } from './routes/route-config';
-import { RouteContent } from './routes/StubViews';
+import { RouteContent, type SettingsSection } from './routes/StubViews';
 import { KeyboardShortcutsProvider } from './shortcuts/KeyboardShortcutsProvider';
 import { AppShell } from './shell/AppShell';
 import { SyncProvider } from './sync/SyncProvider';
@@ -57,6 +60,7 @@ function WorkspaceRouter() {
       const params = new URLSearchParams(window.location.search);
       if (routeId !== 'settings') {
         params.delete('section');
+        params.delete('rule');
       }
       if (routeId !== 'wallets') {
         params.delete('tab');
@@ -95,7 +99,15 @@ function WorkspaceRouter() {
   }, [activeRoute, navigate]);
 
   const parsedSearch = new URLSearchParams(locationSearch);
-  const settingsSection = parsedSearch.get('section') === 'categories' ? 'categories' : 'general';
+  const rawSection = parsedSearch.get('section');
+  const settingsSection: SettingsSection =
+    rawSection === 'categories' ||
+    rawSection === 'recurring' ||
+    rawSection === 'goals' ||
+    rawSection === 'reminders'
+      ? rawSection
+      : 'general';
+  const focusRuleId = parsedSearch.get('rule');
   const rawWalletsTab = parsedSearch.get('tab');
   const walletsTab: WalletsSubTab =
     rawWalletsTab === 'tuition' ||
@@ -136,6 +148,7 @@ function WorkspaceRouter() {
         <WorkspaceAuthenticatedProviders
           activeRoute={activeRoute}
           settingsSection={settingsSection}
+          focusRuleId={focusRuleId}
           walletsTab={walletsTab}
           focusStudentId={focusStudentId}
           focusContactId={focusContactId}
@@ -154,6 +167,7 @@ function WorkspaceRouter() {
 function WorkspaceAuthenticatedProviders({
   activeRoute,
   settingsSection,
+  focusRuleId,
   walletsTab,
   focusStudentId,
   focusContactId,
@@ -165,7 +179,8 @@ function WorkspaceAuthenticatedProviders({
   onNavigate,
 }: {
   activeRoute: AppRouteId;
-  settingsSection: 'general' | 'categories';
+  settingsSection: SettingsSection;
+  focusRuleId: string | null;
   walletsTab: WalletsSubTab;
   focusStudentId: string | null;
   focusContactId: string | null;
@@ -203,6 +218,12 @@ function WorkspaceAuthenticatedProviders({
           student: null,
         });
       },
+      onInspectLinkedRecurring: (ruleId: string) => {
+        onNavigate('settings', {
+          section: 'recurring',
+          rule: ruleId,
+        });
+      },
     }),
     [contacts, debtEntries, onNavigate],
   );
@@ -212,35 +233,46 @@ function WorkspaceAuthenticatedProviders({
       <TransferDrawerProvider>
         <IncomeDrawerProvider>
           <QuickAddProvider>
-            <OnboardingGate>
-              <AppShell
-                activeRoute={activeRoute}
-                onNavigate={(routeId) => {
-                  onNavigate(routeId);
+            <RecurringProvider>
+              <ReviewRitualProvider
+                onOpenGoals={() => {
+                  onNavigate('settings', { section: 'goals', rule: null });
                 }}
-                onFocusSearch={onFocusSearch}
-                reAuthOpen={reAuthOpen}
-                onReAuthOpenChange={onReAuthOpenChange}
-                syncControlSlot={
-                  <SyncStatusControl
-                    onRequestReAuth={() => {
-                      onReAuthOpenChange(true);
-                    }}
-                  />
-                }
               >
-                <RouteContent
-                  routeId={activeRoute}
-                  settingsSection={settingsSection}
-                  walletsTab={walletsTab}
-                  focusStudentId={focusStudentId}
-                  focusContactId={focusContactId}
-                  focusDebtEntryId={focusDebtEntryId}
-                  searchFocusSignal={searchFocusSignal}
-                  onNavigate={onNavigate}
-                />
-              </AppShell>
-            </OnboardingGate>
+                <ReminderEngineProvider>
+                  <OnboardingGate>
+                    <AppShell
+                      activeRoute={activeRoute}
+                      onNavigate={(routeId) => {
+                        onNavigate(routeId);
+                      }}
+                      onFocusSearch={onFocusSearch}
+                      reAuthOpen={reAuthOpen}
+                      onReAuthOpenChange={onReAuthOpenChange}
+                      syncControlSlot={
+                        <SyncStatusControl
+                          onRequestReAuth={() => {
+                            onReAuthOpenChange(true);
+                          }}
+                        />
+                      }
+                    >
+                      <RouteContent
+                        routeId={activeRoute}
+                        settingsSection={settingsSection}
+                        focusRuleId={focusRuleId}
+                        walletsTab={walletsTab}
+                        focusStudentId={focusStudentId}
+                        focusContactId={focusContactId}
+                        focusDebtEntryId={focusDebtEntryId}
+                        searchFocusSignal={searchFocusSignal}
+                        onNavigate={onNavigate}
+                      />
+                    </AppShell>
+                  </OnboardingGate>
+                </ReminderEngineProvider>
+              </ReviewRitualProvider>
+            </RecurringProvider>
           </QuickAddProvider>
         </IncomeDrawerProvider>
       </TransferDrawerProvider>

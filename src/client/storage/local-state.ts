@@ -9,6 +9,7 @@ export const LOCAL_STATE_KEYS = {
   lastSyncedSeq: 'lastSyncedSeq',
   lastSyncedAt: 'lastSyncedAt',
   bootstrapCompleted: 'bootstrapCompleted',
+  reminderDismissals: 'reminderDismissals',
 } as const;
 
 export const DIRTY_OUTBOX_PREFIX = 'dirty:' as const;

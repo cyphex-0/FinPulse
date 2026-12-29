@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { utcToLocalDate } from '../../shared/calendar';
+import { utcToLocalDate, utcToLocalTimeHHMM } from '../../shared/calendar';
 import {
   APP_PREFERENCES_SINGLETON_ID,
   DEFAULT_CURRENCY_SYMBOL,
@@ -22,14 +22,38 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    let timerId: number | null = null;
+    const scheduleNextMinute = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      if (document.visibilityState !== 'visible') {
+        return;
+      }
+      const now = Date.now();
+      const delayMs = 60_000 - (now % 60_000) + 50;
+      timerId = window.setTimeout(() => {
+        setNowMs(Date.now());
+        scheduleNextMinute();
+      }, delayMs);
+    };
     const refreshClock = () => {
       if (document.visibilityState === 'visible') {
         setNowMs(Date.now());
+        scheduleNextMinute();
+      } else if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
       }
     };
+    scheduleNextMinute();
     document.addEventListener('visibilitychange', refreshClock);
     window.addEventListener('focus', refreshClock);
     return () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
       document.removeEventListener('visibilitychange', refreshClock);
       window.removeEventListener('focus', refreshClock);
     };
@@ -68,7 +92,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       hasSyncedPreferences: preferences !== null,
       formatOptions,
       timeZone,
+      nowMs,
       todayLocalDate: utcToLocalDate(nowMs, timeZone),
+      localTimeHHMM: utcToLocalTimeHHMM(nowMs, timeZone),
     };
   }, [preferences, nowMs]);
 

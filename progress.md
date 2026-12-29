@@ -710,3 +710,75 @@ Executed headless via `tests/unit/history-perf.test.ts` (`performance.now()`, 2,
 - **Hooks Ready:**
   - **Phase 8 (Review Ritual & In-App Smart Reminders):** Call `usePendingTuition(monthKeyOverride)` (or pure `computePendingTuitionItems(snapshot, monthKey, todayLocalDate)`) to list prior-month unpaid tuitions in the Month-Start Review Ritual and upcoming/overdue tuitions in offline In-App Reminders, and call `useIncomeDrawer().actions.openMarkTuitionPaid(studentId, monthKey)` inline.
   - **Phase 9 (Home Dashboard Bento & Savings Center):** Wire Home Hero **`+ Add Money`** directly to `useIncomeDrawer().actions.openNewIncome()`, Home Upcoming Strip to `usePendingTuition()` + `openMarkTuitionPaid(...)`, and replace the reserved `Savings Center & Sinking Funds` card in `WalletsView.tsx` (`overview` tab).
+
+
+---
+
+## Phase 8: Recurring Bills, Monthly Goals, Overspend Neutralization, Review Ritual & In-App Reminders
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **TDD & Review Workflow:** Vertical Red → Green slices across 5 confirmed seams (`recurring-service`, `goals-service`, `review-service`, `reminder-engine` + `reminder-storage` with Vitest `toFake: ['Date']` timers, and `tests/worker/phase8-sync.test.ts` on real `workerd` D1), followed by parallel two-axis `code-review` (**Standards** incl. `web-design-guidelines` + Fowler 12-smell baseline, and **Spec** against Modules 7/8/12/15, Journey 4 & all 9 approved edge-case locks) pinned to `29c7e3c`. All High/Medium/Low actionable findings were fixed and covered by regression tests before final CLI verification.
+
+### 1. Summary of Everything Implemented
+
+- **Module 12 — Recurring & Fixed Expenses Manager + Safe Materializer (`More / Settings → Recurring` via `?section=recurring&rule=<id>`):**
+  - Full CRUD for `Weekly` / `Monthly` / `Quarterly` / `Yearly` bill rules with due-day `1–31` clamping (`Feb 28/29`), On-Budget default wallet, expense sub-category, `reserve_manual` (default) vs `auto_deduct`, Pause/Resume rule, single-cycle **Skip / Restore**, and Delete rule (soft-delete preserving past transactions).
+  - Single-flight deterministic `materializeRecurringOccurrences` starting at `max(anchorMonth, utcToLocalMonthKey(rule.createdAt, timeZone))` (no phantom historical backfills, while backfilling earlier due dates inside the current month). Preloads occurrences and transactions once per pass (zero N+1 queries).
+  - **Dual-Device Offline `auto_deduct` Safety:** Future `auto_deduct` dates (`scheduledDate > todayLocalDate`) are **not** pre-inserted as `pending` occurrences (Phase 3's `computeSafeToSpend` reserves them virtually from Day 1). Only due/past-due `auto_deduct` cycles materialize atomically as `paid` + linked `expense` dated strictly on `scheduledDate` (`dueDate`, never `today`). Cross-device dual `auto_deduct` converges via D1 `unique_conflict` to **1 transaction & 1 occurrence**; cross-device **`Skip` vs. `Auto-Deduct`** race safeguard in `src/client/sync/coordinator.ts` soft-deletes any orphaned `txB` and queues a trailing push so D1 and both devices converge cleanly to `skipped`.
+  - **Lifecycle Hooks & Promotion:** `registerRecurringLifecycleHooks` keeps `recurringOccurrences` synchronized across History edits, deletes, and Undo Toast restores (`auto_deduct` delete → `skipped` with in-place tombstone revival on re-pay; `reserve_manual` delete → `pending`). Switching `reserve_manual → auto_deduct` or unskipping a past-due `auto_deduct` cycle promotes the `pending` occurrence cleanly to `paid` + `tx`. Auto-deduct Undo Toast calls `undoAutoDeductOccurrences` directly in one atomic batch (zero `onAfterDelete` double-write).
+  - Added clickable **“View Rule”** banner inside `EditTransactionDrawer` for recurring-linked expenses (`TransactionLinksContext.onInspectLinkedRecurring`).
+  - `MarkBillPaidDrawer` allows variable amount edits and defaults payment date to `todayLocalDate` so settling an overdue manual bill does not silently backdate into a closed prior month.
+- **Module 7 & Journey 4 — Monthly Goals, Tiered Alerts, Neutralization & Dual Streaks (`More / Settings → Goals` via `?section=goals`):**
+  - Preserves Phase 5 Onboarding goal values cleanly on partial updates (`upsertMonthlyGoal`). Clearing `baseSpendingLimitPaisa` to `null` resets `neutralizationMode: 'none'` and `manualPartialNeutralizePaisa: null`.
+  - Tiered alert bar (`<80%` Emerald On Track, `80–100%` Amber Early Warning + `Safe Daily Spend`, `>100%` Rose Red Alert with exact `rawOverspendPaisa`), Savings Target progress bar derived via exact `BigInt` `percentRatio` (zero floating-point math in React), and dual closed-month **Budget Streak** badges (skipping unset months).
+  - Interactive reversible **Overspend Neutralization** drawer (`Full`, `Partial` `0..deficit`, `Fresh Start`) with native semantic radio inputs, live `<MoneyAmount />` effective-limit previews, `absorbedOverflowPaisa` no-double-spill notice, `submittingRef` + `Applying…` footer guard, and dynamic backdated recomputation.
+  - **Privacy-Mask-Pure Badges:** `OverspendStatusBadge` renders strictly through `<MoneyAmount />` (never baked `formatBdt` strings); `formatNeutralizationBadgeText` requires an explicit mask-aware formatter callback.
+- **Module 8 — Guided 3-Step Month-End / Month-Start Review Ritual:**
+  - Dismissible `ReviewRitualCard` (auto-hidden in the user’s very first Onboarding month via `earliestMonthKey < currentMonthKey`, and hidden when viewing past months or already completed/dismissed in `appPreferences.dismissedReviewMonths`), plus manual **“Open Review Ritual”** triggers in Goals and Settings General.
+  - 3-step `ReviewRitualWizard`: (1) Rollover per On-Budget wallet (including archived wallets with non-zero balances so rows sum to `totalRolloverPaisa`) + 1-tap **“Sweep Leftover to Savings”** reusing Phase 5 `createTransferWithOptionalFee` **defaulted to `todayLocalDate`** (keeping closed prior month untouched), (2) Embedded Neutralization choices (with **“Open Monthly Goals”** link when new month has no limit set), (3) Unpaid prior-month fixed bills & pending prior-month tuitions with inline **Mark Paid** / **Skip**.
+- **Option C — Offline In-App Smart Reminder Banner Engine (`More / Settings → Reminders` via `?section=reminders`):**
+  - Pure offline evaluator (`reminder-engine.ts`, zero `Notification` API, zero push infra, zero Durable Objects, zero Cron Triggers) wired to a minute-boundary clock tick in `PreferencesProvider` (`nowMs`, `localTimeHHMM`).
+  - Triggers: (1) Daily check-in after configured local time (default `22:00`) strictly when **0 active `kind === 'expense'` transactions** exist today (ignores transfers, income, balance adjustments, debt movements, and soft-deleted rows), (2) Upcoming (default `3` lead days) & overdue fixed bills (including virtual future `auto_deduct` bills), (3) Expected & overdue student tuitions for the active month, (4) Pluggable **weekly backup reminder hook**.
+  - Structured `amountPaisa` + `bill.title` / `bill.estimatedAmountPaisa` fields keep banner copy free of raw `৳` strings (`<MoneyAmount />` masking works cleanly). Device-local per-day dismissals stored under `LOCAL_STATE_KEYS.reminderDismissals` and auto-pruned on `Asia/Dhaka` midnight rollover.
+  - `RemindersSettingsView` uses local draft state + **“Save Schedule”** validation so backspacing lead days never persists `0` to Dexie.
+
+### 2. Exported Dashboard-Ready Components (for Phase 9) & Hooks (for Phases 11–12)
+
+| Export | Source Path | Phase Consumer |
+| :--- | :--- | :--- |
+| `<GoalAlertCard onManageGoals? />` & `<OverspendStatusBadge badge />` | `src/client/features/goals/GoalAlertCard.tsx` | Phase 9 Home Bento |
+| `<UpcomingBillsTuitionStrip onManageRecurring? onOpenTuition? />` | `src/client/features/recurring/UpcomingBillsTuitionStrip.tsx` | Phase 9 Home Bento |
+| `<ReminderBannerContainer maxVisible? onOpenBackupSettings? />` | `src/client/features/reminders/ReminderBannerContainer.tsx` | Phase 9 Home Bento |
+| `<ReviewRitualCard />` & `useReviewRitual()` | `src/client/features/review/ReviewRitualCard.tsx`, `review-context.ts` | Phase 9 Home Bento |
+| `useReminderEngine().actions.setBackupReminderSource(status)` | `src/client/features/reminders/reminder-context.ts` | **Phases 11–12** Weekly Local / Google Drive Backup Reminder Hook (`{ lastBackupAt, daysThreshold?, actionLabel?, onAction? }`) |
+
+*(All 4 Dashboard-ready components are temporarily mounted inside `HomeQuickLogView` in `src/client/routes/StubViews.tsx` until Phase 9 replaces it with the full bento grid.)*
+
+### 3. Shared Helpers & Schema Status
+
+- Added `diffDaysLocal` in `src/shared/calendar.ts` (reused in `recurring-service.ts` and `tuition-service.ts`).
+- Added `LOCAL_STATE_KEYS.reminderDismissals` in `src/client/storage/local-state.ts`.
+- Added `useMonthlyGoals()`, `useRecurringRules()`, `useRecurringOccurrences()` in `src/client/hooks/useFinPulseData.ts`.
+- Added `loadAccountingSnapshotFromDb(db)` in `src/client/features/goals/goals-service.ts`.
+- Added `buildMonthScheduleItems` pure selector in `src/client/features/recurring/recurring-service.ts`.
+- Added single-stroke SVG icons (`BellIcon`, `RepeatIcon`, `TargetIcon`, `FlameIcon`, `AlertTriangleIcon`, `SkipForwardIcon`, `CheckCheckIcon`) in `src/client/components/Icons.tsx`.
+- **Zero schema migrations:** `DEXIE_SCHEMA_VERSION = 1` and D1 Drizzle migrations remain unchanged.
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm test` | PASS | **46/46 test files, 186/186 tests** (`unit`: 153/153, `worker` in `workerd`: 33/33) in `12.55s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`1049.25 KiB`); `index-*.js` `1,011.65 kB` (`255.53 kB` gzip); `sw.js` generated |
+| Static security & purity scans | PASS | `PUSH_HITS=0`; `SRC_EVAL_HITS=0`; `WORKER_LEAK=False`; `FILES_SCANNED=238 SECRET_HITS=0` |
+| `code-review` (Standards + Spec) | PASS | Parallel two-axis review pinned to `29c7e3c`; all High/Medium/Low actionable findings fixed with regression tests |
+
+### 5. Known Caveats & Notes for Phases 9–12
+
+- **Client bundle size:** `dist/client/assets/index-*.js` is now `1,011.65 kB` (`255.53 kB` gzip). Phase 10 should code-split Chart.js cleanly while precaching chart chunks for 100% offline use.
+- **No push permissions:** Verified zero `Notification.requestPermission`, `new Notification`, `pushManager`, `VAPID`, `DurableObject`, or `scheduled(` handlers in `src/`.
+- **Hooks ready for Phases 11–12:** Call `useReminderEngine().actions.setBackupReminderSource({ lastBackupAt, daysThreshold: 7, actionLabel: 'Back Up Now', onAction })` once local JSON / Google Drive backup metadata is available; until then, zero weekly backup banners emit.
