@@ -189,3 +189,33 @@
 .fp-skip-link:focus-visible {
   transform: translateY(0);
 }
+
+.fp-ledger-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 72px;
+}
+
+.fp-date-group {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 220px;
+}
+
+@keyframes fp-undo-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.fp-undo-progress {
+  transform-origin: left center;
+  animation: fp-undo-shrink 5000ms linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-undo-progress {
+    animation: none;
+  }
+}

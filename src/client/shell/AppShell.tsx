@@ -22,8 +22,9 @@ import {
   XIcon,
 } from '../components/Icons';
 import { MonthSwitcher } from '../components/MonthSwitcher';
-import { QuickSearchDialog, QuickSearchTrigger } from '../components/QuickSearchTrigger';
+import { QuickSearchTrigger } from '../components/QuickSearchTrigger';
 import { SyncBadge, type SyncBadgeProps } from '../components/SyncBadge';
+import { useQuickAdd } from '../features/transactions/quick-add-context';
 import { useTransferDrawer } from '../features/transfers/transfer-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { APP_ROUTES, getRouteDefinition, type AppRouteId } from '../routes/route-config';
@@ -38,6 +39,8 @@ import { useTheme } from '../theme/theme-context';
 export interface AppShellProps {
   activeRoute: AppRouteId;
   onNavigate: (routeId: AppRouteId) => void;
+  /** Navigates to History and focuses the live offline search input (`/` shortcut). */
+  onFocusSearch?: () => void;
   /** Extension slot for Phase 4 live sync status coordinator. */
   syncBadgeOverride?: SyncBadgeProps;
   /** Interactive Sync Status Badge + popover control (Phase 4). */
@@ -97,6 +100,7 @@ function getThemeLabel(preference: 'system' | 'light' | 'dark'): string {
 export function AppShell({
   activeRoute,
   onNavigate,
+  onFocusSearch,
   syncBadgeOverride,
   syncControlSlot,
   reAuthOpen: controlledReAuthOpen,
@@ -117,9 +121,11 @@ export function AppShell({
     actions: { cyclePreference: cycleTheme },
   } = useTheme();
   const { openNewTransfer } = useTransferDrawer();
+  const {
+    actions: { openNewExpense },
+  } = useQuickAdd();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialSidebarCollapsed);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [internalReAuthOpen, setInternalReAuthOpen] = useState(false);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
@@ -161,22 +167,30 @@ export function AppShell({
     togglePrivacyMask();
   });
   useShortcut('/', () => {
-    setSearchOpen(true);
+    if (hasOpenOverlay()) {
+      return;
+    }
+    if (onFocusSearch !== undefined) {
+      onFocusSearch();
+    } else {
+      onNavigate('history');
+    }
   });
   useShortcut('Escape', () => {
     if (hasOpenOverlay()) {
       return;
     }
-    if (searchOpen) {
-      setSearchOpen(false);
-    } else if (reAuthOpen) {
+    if (reAuthOpen) {
       setReAuthOpen(false);
     } else if (shortcutsOpen) {
       setShortcutsOpen(false);
     }
   });
   useShortcut('n', () => {
-    setShortcutNotice('Shortcut N registered — New Expense drawer arrives in Phase 6.');
+    if (hasOpenOverlay()) {
+      return;
+    }
+    openNewExpense();
   });
   useShortcut('i', () => {
     setShortcutNotice('Shortcut I registered — Add Income drawer arrives in Phase 7.');
@@ -416,9 +430,12 @@ export function AppShell({
             </button>
 
             <QuickSearchTrigger
-              expanded={searchOpen}
               onOpen={() => {
-                setSearchOpen(true);
+                if (onFocusSearch !== undefined) {
+                  onFocusSearch();
+                } else {
+                  onNavigate('history');
+                }
               }}
             />
           </div>
@@ -499,14 +516,6 @@ export function AppShell({
           {shortcutNotice}
         </div>
       ) : null}
-
-      {/* Placeholder Quick Search Dialog */}
-      <QuickSearchDialog
-        open={searchOpen}
-        onClose={() => {
-          setSearchOpen(false);
-        }}
-      />
 
       {/* Keyboard Shortcuts Reference Dialog */}
       {shortcutsOpen ? (

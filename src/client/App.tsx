@@ -6,6 +6,8 @@ import { SignInView } from './components/SignInView';
 import { SwUpdateToast } from './components/SwUpdateToast';
 import { SyncStatusControl } from './components/SyncStatusControl';
 import { OnboardingGate } from './features/onboarding/OnboardingGate';
+import { QuickAddProvider } from './features/transactions/QuickAddProvider';
+import { UndoToastProvider } from './features/transactions/UndoToastProvider';
 import { TransferDrawerProvider } from './features/transfers/TransferDrawerProvider';
 import { MonthProvider } from './month/MonthProvider';
 import { PreferencesProvider } from './preferences/PreferencesProvider';
@@ -28,6 +30,7 @@ function WorkspaceRouter() {
   );
   const [locationSearch, setLocationSearch] = useState<string>(() => window.location.search);
   const [reAuthOpen, setReAuthOpen] = useState(false);
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0);
 
   useEffect(() => {
     const onPopState = () => {
@@ -70,6 +73,13 @@ function WorkspaceRouter() {
     [],
   );
 
+  const handleFocusSearch = useCallback(() => {
+    if (activeRoute !== 'history') {
+      navigate('history');
+    }
+    setSearchFocusSignal((n) => n + 1);
+  }, [activeRoute, navigate]);
+
   const settingsSection =
     new URLSearchParams(locationSearch).get('section') === 'categories' ? 'categories' : 'general';
 
@@ -97,31 +107,37 @@ function WorkspaceRouter() {
 
   return (
     <PreferencesProvider>
-      <TransferDrawerProvider>
-        <OnboardingGate>
-          <AppShell
-            activeRoute={activeRoute}
-            onNavigate={(routeId) => {
-              navigate(routeId);
-            }}
-            reAuthOpen={reAuthOpen}
-            onReAuthOpenChange={setReAuthOpen}
-            syncControlSlot={
-              <SyncStatusControl
-                onRequestReAuth={() => {
-                  setReAuthOpen(true);
+      <UndoToastProvider>
+        <TransferDrawerProvider>
+          <QuickAddProvider>
+            <OnboardingGate>
+              <AppShell
+                activeRoute={activeRoute}
+                onNavigate={(routeId) => {
+                  navigate(routeId);
                 }}
-              />
-            }
-          >
-            <RouteContent
-              routeId={activeRoute}
-              settingsSection={settingsSection}
-              onNavigate={navigate}
-            />
-          </AppShell>
-        </OnboardingGate>
-      </TransferDrawerProvider>
+                onFocusSearch={handleFocusSearch}
+                reAuthOpen={reAuthOpen}
+                onReAuthOpenChange={setReAuthOpen}
+                syncControlSlot={
+                  <SyncStatusControl
+                    onRequestReAuth={() => {
+                      setReAuthOpen(true);
+                    }}
+                  />
+                }
+              >
+                <RouteContent
+                  routeId={activeRoute}
+                  settingsSection={settingsSection}
+                  searchFocusSignal={searchFocusSignal}
+                  onNavigate={navigate}
+                />
+              </AppShell>
+            </OnboardingGate>
+          </QuickAddProvider>
+        </TransferDrawerProvider>
+      </UndoToastProvider>
     </PreferencesProvider>
   );
 }

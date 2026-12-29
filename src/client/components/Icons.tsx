@@ -407,3 +407,69 @@ export function FolderIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function DownloadIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </BaseIcon>
+  );
+}
+
+export function FilterIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 5h18l-7 8.5V19l-4 2v-7.5L3 5Z" />
+    </BaseIcon>
+  );
+}
+
+export function TagIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M12.6 3.6a2 2 0 0 0-1.4-.6H5a2 2 0 0 0-2 2v6.2a2 2 0 0 0 .6 1.4l7.8 7.8a2 2 0 0 0 2.8 0l6.2-6.2a2 2 0 0 0 0-2.8L12.6 3.6Z" />
+      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
+    </BaseIcon>
+  );
+}
+
+export function SplitIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4 12h6l4-6h6" />
+      <path d="m17 3 3 3-3 3" />
+      <path d="M10 12l4 6h6" />
+      <path d="m17 15 3 3-3 3" />
+    </BaseIcon>
+  );
+}
+
+export function BookmarkIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M6 4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17l-6-4-6 4V4Z" />
+    </BaseIcon>
+  );
+}
+
+export function RotateCcwIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </BaseIcon>
+  );
+}
+
+export function CalendarIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4" />
+      <path d="M8 3v4" />
+      <path d="M3 10h18" />
+    </BaseIcon>
+  );
+}

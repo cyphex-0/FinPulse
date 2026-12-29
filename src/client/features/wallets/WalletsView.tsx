@@ -27,8 +27,10 @@ import { useOnboarding } from '../onboarding/onboarding-context';
 import { useTransferDrawer } from '../transfers/transfer-context';
 import {
   getLinkedFeeTransactions,
+  restoreTransferWithFeeCascade,
   softDeleteTransferWithFeeCascade,
 } from '../transfers/transfer-service';
+import { useUndoToast } from '../transactions/undo-toast-context';
 import { ReconcileWalletDrawer } from './ReconcileWalletDrawer';
 import { CreateWalletDrawer, EditWalletDrawer } from './WalletDrawer';
 import {
@@ -215,6 +217,7 @@ export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void
   const bootstrap = useSyncBootstrap();
   const { openNewTransfer, openEditTransfer } = useTransferDrawer();
   const { openOnboarding } = useOnboarding();
+  const { showUndoToast } = useUndoToast();
 
   const [includeDebts, setIncludeDebts] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -872,7 +875,20 @@ export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void
             getAppDb(),
             transferConfirm.transferId,
           )
-            .then(() => {
+            .then((deletedIds) => {
+              const transferId = transferConfirm.transferId;
+              const feeIds = deletedIds.filter((id) => id !== transferId);
+              showUndoToast({
+                message: feeIds.length > 0 ? 'Transfer & linked fee deleted' : 'Transfer deleted',
+                onUndo: async () => {
+                  await restoreTransferWithFeeCascade(
+                    getDefaultSyncOutbox(),
+                    getAppDb(),
+                    transferId,
+                    feeIds,
+                  );
+                },
+              });
               setTransferConfirm(null);
             })
             .catch((err: unknown) => {

@@ -22,9 +22,11 @@ import {
   createTransferWithOptionalFee,
   findDefaultFeeSubCategory,
   getLinkedFeeTransactions,
+  restoreTransferWithFeeCascade,
   softDeleteTransferWithFeeCascade,
   updateTransferWithOptionalFee,
 } from './transfer-service';
+import { useUndoToast } from '../transactions/undo-toast-context';
 
 function ImpactDeltaText({ paisa, suffix }: { paisa: Paisa; suffix?: string }) {
   const {
@@ -574,6 +576,7 @@ export function EditTransferDrawer({
   transactions: readonly Transaction[];
   onClose: () => void;
 }) {
+  const { showUndoToast } = useUndoToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -730,8 +733,20 @@ export function EditTransferDrawer({
         }}
         onConfirm={() => {
           setBusy(true);
+          const feeIds = linkedFees.map((f) => f.id);
           void softDeleteTransferWithFeeCascade(getDefaultSyncOutbox(), getAppDb(), transfer.id)
             .then(() => {
+              showUndoToast({
+                message: feeIds.length > 0 ? 'Transfer & linked fee deleted' : 'Transfer deleted',
+                onUndo: async () => {
+                  await restoreTransferWithFeeCascade(
+                    getDefaultSyncOutbox(),
+                    getAppDb(),
+                    transfer.id,
+                    feeIds,
+                  );
+                },
+              });
               setConfirmDelete(false);
               onClose();
             })

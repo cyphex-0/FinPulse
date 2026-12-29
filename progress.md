@@ -575,3 +575,77 @@ All synced table writes across Phases 5–12 **MUST** route through **`src/clien
   - **Phase 7 (Income, Tuition & Debts):** Replace the reserved **Tuition & Debts** card in `WalletsView.tsx`; starter `tuitionStudents`, `contacts`, and `debtEntries` (`old_existing_due`) created during Onboarding already feed Phase 3's `NetWorthSummary` toggle (`+ Receivables - Payables`).
   - **Phase 8 (Recurring Bills, Goals & Review Ritual):** Reuse `useMonthlyGoal(monthKey)` and Onboarding's optional `monthlyGoals` seed without overwriting user targets; reuse `useTransferDrawer()` for Review Ritual's "Sweep Leftover to Savings".
   - **Phase 9 (Home Dashboard Bento & Savings Center):** Mount Home Hero **`⇄ Transfer`** button straight to `useTransferDrawer().openNewTransfer()`; replace the reserved **Savings Center & Sinking Funds** card in `WalletsView.tsx`; read `pinToHome` sub-categories from `useCategories()` for the Quick-Add Grid.
+
+---
+
+## Phase 6: Quick Daily Expense Logging, Templates, Split Transactions & Transaction Ledger
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA/Excel verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **TDD & Review Workflow:** Vertical Red → Green slices across 6 seams (`transaction-service`, `template-service`, `history-filter`, `csv-export`, `history-perf` 2,000-tx benchmark, and `phase6-sync` in real `workerd` D1) using exact integer-paisa worked literals and `fake-indexeddb`, followed by a static `web-design-guidelines` review pass (caught & fixed nested `<button>` inside `<button>` in `TransactionRow`, Enter-key form-submit trap in `PresetChipsBar`, split-receipt delete `aria-label` clarity in `PinnedSubCategoryTiles`, inline Min/Max filter validation errors in `HistoryView`, and `frac === 0n` BigInt check in `csv-export`).
+
+### 1. Summary of Everything Implemented
+
+- **Module 4 & Journey 2 — Quick Daily Expense Logging, Presets, Tiles & Templates:**
+  - **Quick-Add Drawer (`CreateExpenseDrawer` & `EditTransactionDrawer`):** Wired globally to desktop **`N` shortcut** (guarded by `overlay-stack.ts`). General `Expense` defaults to the active default **On-Budget** wallet (`WalletPicker filter="on_budget"`; existing Off-Budget charges/linked fees remain editable via `includeWalletIds`). Defaults necessity to `Essential` with 1-tap toggle to `Want`. Uses Phase 1's safe `evaluateExpressionToPaisa` parser (`AmountInput`, live `= <MoneyAmount />` preview, zero `eval`/`new Function`). Date picker defaults to `todayLocalDate` and supports backdating (recomputing Phase 3 rollovers automatically).
+  - **Configurable Preset Chips:** Reads `appPreferences.presetAmountsPaisa` (default `[2000, 3000, 5000, 10000]` = `+৳20`, `+৳30`, `+৳50`, `+৳100`), accumulates cleanly in integer paisa on empty, `0`, plain numbers, valid expressions (e.g. `20+35` + `+৳15` → `70`), or malformed text via `accumulatePresetAmountInput`, and includes an inline `"Edit chips"` editor persisting straight to `appPreferences` singleton (1–12 unique positive paisa chips).
+  - **Pinned Daily Sub-Category Tiles & Today's Mini-Log (`PinnedSubCategoryTiles`):** Displays active `pinToHome === true` expense sub-categories with `Today: <MoneyAmount />` (split receipts contribute strictly their matching child split line — zero double-counting) and a `44×44px` `+` button pre-selecting that sub-category. Tapping Today's Total expands **Today's Mini-Log** with 1-tap Edit and 1-tap Delete (with 5-second Undo Toast). Mounted inside a minimal Phase 6 **Quick Daily Logging** card on the **Home** route (zero Phase 9 bento).
+  - **1-Tap Quick Templates (`QuickTemplatesStrip` & `TemplatesManagerDrawer`):** Full CRUD + accessible Move Up / Move Down reorder; tapping any template fires `fireQuickTemplate` immediately (`< 50ms` local write, zero form open) and pops a 5-second Undo Toast (`Logged “<title>” · Undo`). Expense templates enforce On-Budget wallets; income templates accept any wallet.
+  - **Atomic Split Transactions (`SplitEditor`):** Toggles inside the expense/income drawer, enforcing `>= 2` lines and exact integer-paisa `Remaining: ৳0` before save (`validateSplitGroup`), with per-line `<SubCategoryPicker />`, `<AmountInput />`, `Essential`/`Want` toggle, `<TagInput />`, and note. Removing down to 1 line or clicking `"Collapse to single"` cleanly converts back to a non-split transaction and atomically soft-deletes old child `transactionSplits`.
+  - **Reusable `#tags` Chip Input (`TagInput`):** Lowercase normalization via `normalizeTags`, comma/Enter commit, Backspace pop, and offline `<datalist>` autocomplete across existing transaction, split, and template tags.
+- **Module 14 — History Tab, Search, Multi-Facet Filters, 5s Undo & Filtered CSV Export:**
+  - **Global `/` Shortcut & Search Trigger:** Pressing `/` (or clicking top-bar Search) navigates straight to `/history` and focuses the live offline search input (replacing Phase 2's placeholder dialog).
+  - **Date-Grouped Chronological Timeline (`HistoryView` & `TransactionRow`):** Descending date headers (`Today · …`, `Yesterday · …`, formatted via `Intl.DateTimeFormat`) showing daily `Spent` and `Income` (Privacy Mask everywhere, no sign leak when masked). Uses `useDeferredValue` + `useMemo`, pre-indexed `Map` lookups, single-pass filter/group/summary iteration, and CSS `content-visibility: auto` (`.fp-ledger-item`, `.fp-date-group`).
+  - **Split-Aware Combinable Multi-Facet Filters (URL-Synced):** Defaults to `'month'` (bound to `useMonth().state.monthKey` so stepping the top-bar Month Switcher updates the ledger naturally). Offers `Month`, `Today`, `Week`, `Last Month`, `All`, `Custom` dates, Transaction Kind chips, Parent/Sub-Category, Budget Scope (`On-Budget` / `Off-Budget`), specific Wallet, Necessity (`Essential` / `Want`), `#tags` chips (AND), and Min–Max Amount. Parent/Sub-Category, Necessity, and `#tags` inspect child `transactionSplits` so matching split receipts are never silently dropped.
+  - **Cashflow-Pure Live Summary Bar:** Displays `Receipts` (split counted **once**), `Total Outflow` (`expense` only), `Total Inflow` (`income` only), and `Avg Expense`/`Average` (`dividePaisaHalfUp`), excluding `transfer`, `balance_adjustment`, and `debt_movement` with an explicit footnote (`Transfers` / `Adjustments/Debt`) whenever non-zero.
+  - **Global 5-Second Undo Toast (`UndoToastProvider`):** Clears any previous timeout whenever a second undoable action arrives (never prematurely dismisses the newest toast); cancels cleanly on unmount; honors `prefers-reduced-motion`. Atomically restores normal rows, split receipts (header + exact deleted split children), and **transfer + linked fee pairs** (wired across History, Mini-Log, EditTransactionDrawer, EditTransferDrawer, and WalletsView). Rows not undone after 5s remain soft-deleted (`deletedAt !== null`) for Phase 11's 30-day Trash.
+  - **Filtered CSV Export (`csv-export.ts` pure + `csv-download.ts` DOM):** Always exports real **unmasked** numeric amounts even when Privacy Mask is ON. Prepends UTF-8 BOM (`\uFEFF`) with `\r\n` CRLF endings for Windows Excel Bengali rendering (`মানিব্যাগ`, `বিকাশ`). Neutralizes leading `=`, `+`, `-`, `@`, `\t`, `\r` (including leading-whitespace bypasses like `"  =SUM(1)"`) on **text columns only** while leaving negative numeric columns (`-70`, `-18.50`) untouched.
+
+### 2. Key Files & Exported Reusable Components
+
+| Path | Key Exports / Role |
+| :--- | :--- |
+| `src/client/features/transactions/transaction-hooks.ts` | `TransactionLifecycleHooks`, `TransactionLinkCallbacks`, `UndoDeletePayload`, `registerTransactionLifecycleHooks`, `TransactionLinksContext`, `useTransactionLinkCallbacks` |
+| `src/client/features/transactions/transaction-service.ts` | `resolveDefaultExpenseWallet`, `validateExpenseWallet`, `accumulatePresetAmountInput`, `computeSplitRemainingPaisa`, `createExpenseTransaction`, `updateTransaction`, `softDeleteTransactionWithLinks`, `restoreDeletedTransaction`, `updatePresetAmounts`, `getTodayEntriesForSubCategory` |
+| `src/client/features/transactions/template-service.ts` | `createQuickTemplate`, `updateQuickTemplate`, `reorderQuickTemplates`, `softDeleteQuickTemplate`, `fireQuickTemplate` |
+| `src/client/features/transactions/undo-toast-context.ts` & `UndoToastProvider.tsx` | `UNDO_TOAST_DURATION_MS`, `useUndoToast()`, `<UndoToastProvider />` |
+| `src/client/features/transactions/quick-add-context.ts`, `QuickAddProvider.tsx`, `QuickAddDrawer.tsx` | `useQuickAdd()` (`openNewExpense`, `openEditTransaction`, `closeQuickAdd`), `<CreateExpenseDrawer />`, `<EditTransactionDrawer />` |
+| `src/client/features/transactions/TagInput.tsx` & `SplitEditor.tsx` | `<TagInput />`, `<SplitEditor />` |
+| `src/client/features/transactions/PinnedSubCategoryTiles.tsx` | `<PinnedSubCategoryTiles />` (with expandable Today's Mini-Log) |
+| `src/client/features/transactions/QuickTemplatesStrip.tsx` & `TemplatesManagerDrawer.tsx` | `<QuickTemplatesStrip />`, `<TemplatesManagerDrawer />` |
+| `src/client/features/transactions/TransactionRow.tsx` | `<TransactionRow />` (reusable across History & Phase 7/10 drill-downs) |
+| `src/client/features/history/history-filter.ts` | `buildHistorySearchIndex`, `filterAndGroupTransactions`, `resolveDateRangeBounds`, `createDefaultHistoryFilters`, `countActiveHistoryFilters`, `parseHistoryFiltersFromSearch`, `serializeHistoryFiltersToSearch` |
+| `src/client/features/history/csv-export.ts` & `csv-download.ts` | Pure DOM-free `neutralizeCsvTextCell`, `formatCsvNumericAmount`, `buildTransactionsCsv`; browser-only `downloadCsvFile` |
+| `src/client/features/history/HistoryView.tsx` | Complete History Tab mounted at `/history` |
+| `src/client/hooks/useFinPulseData.ts` | Added `useTransactionSplits()`, `useQuickTemplates()` |
+| `tests/unit/transaction-service.test.ts`, `template-service.test.ts`, `history-filter.test.ts`, `csv-export.test.ts`, `history-perf.test.ts`, `tests/worker/phase6-sync.test.ts` | 19 new Phase 6 tests (incl. 2,000-tx perf benchmark & real `workerd` D1 sync) |
+
+### 3. 2,000-Transaction Performance Benchmark Timing
+
+Executed headless via `tests/unit/history-perf.test.ts` (`performance.now()`, 2,000 synthetic transactions incl. split receipts, Bengali wallet names, `#tags`, contacts, and students; combined query `'মানিব্যাগ'` + `necessity: 'want'` + `tags: ['cox-bazar']` across `'all'` dates; 133 matched):
+
+| Run Context | Index Build | Max Filter + Search + Group + Summary | Budget | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Isolated run | `9.19 ms` | `0.50 ms` | `< 50 ms` | PASS |
+| Full suite run (38 parallel files) | `9.96 ms` | `7.86 ms` | `< 50 ms` | PASS |
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm test` | PASS | **38/38 test files, 163/163 tests** (`unit`: 133/133, `worker` in `workerd`: 30/30) in `8.46s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`830.63 KiB`); `sw.js` generated |
+| Static scans | PASS | `WORKER_LEAK=False`; `src/` `eval`/`new Function` matches = `0` (only 2 negative literals in `tests/unit/calculator.test.ts`); `FILES_SCANNED=199 SECRET_HITS=0` |
+| `web-design-guidelines` static review | PASS | Fixed nested buttons in `TransactionRow`, Enter-key trap in `PresetChipsBar`, split-delete `aria-label` clarity, inline Min/Max filter validation, pure `csv-export`/`csv-download` split |
+
+### 5. Lifecycle Hooks & Caveats Ready for Phases 7, 8, 9, 10 & 11
+
+- **Lifecycle Hooks (Phases 7 & 8):** Register listeners via `registerTransactionLifecycleHooks({ onAfterSave, onBeforeDelete, onAfterDelete, onAfterRestore })` (zero History row rewrite needed for Tuition status or Recurring occurrence links). Pass `onInspectLinkedTuition`, `onInspectLinkedDebt`, and `onInspectLinkedRecurring` via `<TransactionLinksContext value={...}>` so linked chips become clickable jump buttons automatically.
+- **Reusable Home & Analytics Mounts (Phases 9 & 10):** Phase 9 replaces `HomeQuickLogView` with the full bento while mounting `<PinnedSubCategoryTiles />`, `<QuickTemplatesStrip />`, and `useQuickAdd().openNewExpense` directly. Phase 10 can mount `<TransactionRow />` for chart drill-downs and code-split Chart.js (`dist/client/assets/index-*.js` is now `791.49 kB` / `211.57 kB` gzip).
+- **Templates Reorder Caveat:** `TemplatesManagerDrawer` provides accessible Move Up / Move Down buttons (no drag gesture required in Phase 6).
+- **Editing Linked Fees:** Tapping/editing a linked transfer fee in History intentionally routes to `EditTransferDrawer(tx.linkedParentTransactionId)` so fee and parent transfer stay synchronized.
+- **Recycle Bin (Phase 11):** Soft-deleted rows not undone within the 5-second Undo Toast retain `deletedAt !== null` and remain recoverable for 30 days.
+- **Pure `csv-export.ts` Split:** Keep DOM Blob download logic strictly in `csv-download.ts` so `csv-export.ts` stays importable under DOM-free Node tests.

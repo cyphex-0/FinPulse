@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useAuth } from '../auth/auth-context';
 import {
   AlertCircleIcon,
@@ -6,14 +7,25 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  PlusIcon,
   ShieldIcon,
   SunIcon,
 } from '../components/Icons';
 import { MoneyAmount } from '../components/MoneyAmount';
 import { CategoriesView } from '../features/categories/CategoriesView';
+import { HistoryView } from '../features/history/HistoryView';
 import { useOnboarding } from '../features/onboarding/onboarding-context';
+import { PinnedSubCategoryTiles } from '../features/transactions/PinnedSubCategoryTiles';
+import { useQuickAdd } from '../features/transactions/quick-add-context';
+import { QuickTemplatesStrip } from '../features/transactions/QuickTemplatesStrip';
 import { WalletsView } from '../features/wallets/WalletsView';
-import { useWallets } from '../hooks/useFinPulseData';
+import {
+  useCategories,
+  useQuickTemplates,
+  useTransactions,
+  useTransactionSplits,
+  useWallets,
+} from '../hooks/useFinPulseData';
 import { useMonth } from '../month/month-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { SHORTCUT_DESCRIPTIONS, SHORTCUT_KEYS } from '../shortcuts/shortcuts-context';
@@ -360,32 +372,109 @@ function SettingsView({
   );
 }
 
+function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }) {
+  const { data: wallets } = useWallets();
+  const { data: categories } = useCategories();
+  const { data: transactions } = useTransactions();
+  const { data: splits } = useTransactionSplits();
+  const { data: templates } = useQuickTemplates();
+  const {
+    actions: { openNewExpense },
+  } = useQuickAdd();
+
+  const tagSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const tx of transactions) {
+      for (const tag of tx.tags) set.add(tag);
+    }
+    for (const sp of splits) {
+      for (const tag of sp.tags) set.add(tag);
+    }
+    return [...set].sort();
+  }, [transactions, splits]);
+
+  return (
+    <section className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">Home</h1>
+          <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">
+            Quick daily expense logging and 1-tap templates. The full Home Dashboard bento arrives
+            in Phase 9.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            openNewExpense();
+          }}
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
+        >
+          <PlusIcon className="h-4 w-4" />
+          <span>New Expense</span>
+        </button>
+      </div>
+
+      {/* Minimal Phase 6 Quick Daily Logging card (Phase 9 mounts these directly in the bento) */}
+      <div className="space-y-5 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Quick Daily Logging</h2>
+          <span className="text-xs text-[var(--text-muted)]">
+            Press{' '}
+            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
+              N
+            </kbd>{' '}
+            for New Expense ·{' '}
+            <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
+              /
+            </kbd>{' '}
+            to search
+          </span>
+        </div>
+
+        <PinnedSubCategoryTiles
+          categories={categories}
+          wallets={wallets}
+          transactions={transactions}
+          splits={splits}
+          onManageCategories={onOpenCategories}
+        />
+
+        <div className="border-t border-[var(--border-subtle)] pt-4">
+          <QuickTemplatesStrip
+            templates={templates}
+            wallets={wallets}
+            categories={categories}
+            tagSuggestions={tagSuggestions}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function RouteContent({
   routeId,
   settingsSection,
+  searchFocusSignal = 0,
   onNavigate,
 }: {
   routeId: AppRouteId;
   settingsSection: SettingsSection;
+  searchFocusSignal?: number;
   onNavigate: (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => void;
 }) {
   switch (routeId) {
     case 'home':
       return (
-        <StubRoutePanel
-          title="Home"
-          description="Your monthly command center for spendable balance, quick logging, and upcoming bills."
-          milestoneNote="The offline-resilient shell, Month Switcher, Privacy Mask, and keyboard shortcuts are active. Live On-Budget balance, Quick-Add tiles, and Monthly Pulse bento cards arrive in Phase 9."
+        <HomeQuickLogView
+          onOpenCategories={() => {
+            onNavigate('settings', { section: 'categories' });
+          }}
         />
       );
     case 'history':
-      return (
-        <StubRoutePanel
-          title="History"
-          description="Date-grouped offline ledger with instant search, multi-facet filters, and CSV export."
-          milestoneNote="Full transaction timeline, inline edits, split receipt rows, 5-second Undo Toast, and filtered CSV export arrive in Phase 6."
-        />
-      );
+      return <HistoryView searchFocusSignal={searchFocusSignal} />;
     case 'analytics':
       return (
         <StubRoutePanel

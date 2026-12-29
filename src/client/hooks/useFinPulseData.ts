@@ -5,7 +5,9 @@ import type {
   Category,
   CategoryReallocation,
   MonthlyGoal,
+  QuickTemplate,
   Transaction,
+  TransactionSplit,
   Wallet,
 } from '../../shared/schema';
 import { getAppDb } from '../storage/local-state';
@@ -18,6 +20,8 @@ export interface LiveQueryState<T> {
 const EMPTY_WALLETS: readonly Wallet[] = [];
 const EMPTY_CATEGORIES: readonly Category[] = [];
 const EMPTY_TRANSACTIONS: readonly Transaction[] = [];
+const EMPTY_SPLITS: readonly TransactionSplit[] = [];
+const EMPTY_TEMPLATES: readonly QuickTemplate[] = [];
 const EMPTY_REALLOCATIONS: readonly CategoryReallocation[] = [];
 
 const EMPTY_SNAPSHOT: AccountingSnapshot = {
@@ -67,6 +71,30 @@ export function useTransactions(): LiveQueryState<readonly Transaction[]> {
   }
   return {
     data: rows.filter((t) => t.deletedAt === null),
+    isLoaded: true,
+  };
+}
+
+export function useTransactionSplits(): LiveQueryState<readonly TransactionSplit[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.transactionSplits.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_SPLITS, isLoaded: false };
+  }
+  return {
+    data: rows.filter((s) => s.deletedAt === null),
+    isLoaded: true,
+  };
+}
+
+export function useQuickTemplates(): LiveQueryState<readonly QuickTemplate[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.quickTemplates.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_TEMPLATES, isLoaded: false };
+  }
+  return {
+    data: rows.filter((t) => t.deletedAt === null).sort((a, b) => a.sortOrder - b.sortOrder),
     isLoaded: true,
   };
 }
