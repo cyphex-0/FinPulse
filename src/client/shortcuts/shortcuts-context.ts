@@ -15,7 +15,7 @@ export interface ShortcutsContextValue {
 
 export const SHORTCUT_DESCRIPTIONS: Readonly<Record<ShortcutKey, string>> = {
   n: 'New Expense',
-  i: 'Add Income (Phase 7)',
+  i: 'Add Income',
   t: 'Transfer',
   '/': 'Quick Search',
   p: 'Toggle Privacy Mask',

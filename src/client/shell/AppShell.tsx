@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useState, type MouseEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/auth-context';
 import { hasOpenOverlay } from '../components/overlay-stack';
 import { GoogleSignInButton } from '../components/GoogleSignInButton';
@@ -24,6 +24,7 @@ import {
 import { MonthSwitcher } from '../components/MonthSwitcher';
 import { QuickSearchTrigger } from '../components/QuickSearchTrigger';
 import { SyncBadge, type SyncBadgeProps } from '../components/SyncBadge';
+import { useIncomeDrawer } from '../features/income/income-context';
 import { useQuickAdd } from '../features/transactions/quick-add-context';
 import { useTransferDrawer } from '../features/transfers/transfer-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
@@ -124,11 +125,13 @@ export function AppShell({
   const {
     actions: { openNewExpense },
   } = useQuickAdd();
+  const {
+    actions: { openNewIncome },
+  } = useIncomeDrawer();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(getInitialSidebarCollapsed);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [internalReAuthOpen, setInternalReAuthOpen] = useState(false);
-  const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
   const reAuthOpen = controlledReAuthOpen ?? internalReAuthOpen;
   const setReAuthOpen = useCallback(
     (next: boolean) => {
@@ -141,18 +144,6 @@ export function AppShell({
     [onReAuthOpenChange],
   );
   const showReAuthDialog = reAuthOpen && authStatus !== 'authenticated';
-
-  useEffect(() => {
-    if (shortcutNotice === null) {
-      return undefined;
-    }
-    const timer = window.setTimeout(() => {
-      setShortcutNotice(null);
-    }, 2400);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [shortcutNotice]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => {
@@ -193,7 +184,10 @@ export function AppShell({
     openNewExpense();
   });
   useShortcut('i', () => {
-    setShortcutNotice('Shortcut I registered — Add Income drawer arrives in Phase 7.');
+    if (hasOpenOverlay()) {
+      return;
+    }
+    openNewIncome();
   });
   useShortcut('t', () => {
     if (hasOpenOverlay()) {
@@ -505,17 +499,6 @@ export function AppShell({
           })}
         </div>
       </nav>
-
-      {/* Shortcut Feedback Toast */}
-      {shortcutNotice !== null ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fp-popover-shadow fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-4 z-40 rounded-xl border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)] sm:left-auto sm:max-w-sm md:right-6 md:bottom-6"
-        >
-          {shortcutNotice}
-        </div>
-      ) : null}
 
       {/* Keyboard Shortcuts Reference Dialog */}
       {shortcutsOpen ? (

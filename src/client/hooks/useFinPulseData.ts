@@ -1,13 +1,17 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { AccountingSnapshot } from '../../shared/accounting/types';
 import type { MonthKey } from '../../shared/calendar';
+import { APP_PREFERENCES_SINGLETON_ID } from '../../shared/constants';
 import type {
   Category,
   CategoryReallocation,
+  Contact,
+  DebtEntry,
   MonthlyGoal,
   QuickTemplate,
   Transaction,
   TransactionSplit,
+  TuitionStudent,
   Wallet,
 } from '../../shared/schema';
 import { getAppDb } from '../storage/local-state';
@@ -23,6 +27,9 @@ const EMPTY_TRANSACTIONS: readonly Transaction[] = [];
 const EMPTY_SPLITS: readonly TransactionSplit[] = [];
 const EMPTY_TEMPLATES: readonly QuickTemplate[] = [];
 const EMPTY_REALLOCATIONS: readonly CategoryReallocation[] = [];
+const EMPTY_TUITION_STUDENTS: readonly TuitionStudent[] = [];
+const EMPTY_CONTACTS: readonly Contact[] = [];
+const EMPTY_DEBT_ENTRIES: readonly DebtEntry[] = [];
 
 const EMPTY_SNAPSHOT: AccountingSnapshot = {
   wallets: [],
@@ -99,6 +106,44 @@ export function useQuickTemplates(): LiveQueryState<readonly QuickTemplate[]> {
   };
 }
 
+export function useTuitionStudents(): LiveQueryState<readonly TuitionStudent[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.tuitionStudents.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_TUITION_STUDENTS, isLoaded: false };
+  }
+  return {
+    data: rows
+      .filter((s) => s.deletedAt === null)
+      .sort((a, b) => a.expectedSalaryDay - b.expectedSalaryDay || a.name.localeCompare(b.name)),
+    isLoaded: true,
+  };
+}
+
+export function useContacts(): LiveQueryState<readonly Contact[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.contacts.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_CONTACTS, isLoaded: false };
+  }
+  return {
+    data: rows.filter((c) => c.deletedAt === null).sort((a, b) => a.name.localeCompare(b.name)),
+    isLoaded: true,
+  };
+}
+
+export function useDebtEntries(): LiveQueryState<readonly DebtEntry[]> {
+  const db = getAppDb();
+  const rows = useLiveQuery(() => db.debtEntries.toArray(), [db]);
+  if (rows === undefined) {
+    return { data: EMPTY_DEBT_ENTRIES, isLoaded: false };
+  }
+  return {
+    data: rows.filter((d) => d.deletedAt === null),
+    isLoaded: true,
+  };
+}
+
 export function useCategoryReallocations(
   monthKey: MonthKey,
 ): LiveQueryState<readonly CategoryReallocation[]> {
@@ -144,6 +189,7 @@ export function useAccountingSnapshot(): LiveQueryState<AccountingSnapshot> {
       monthlyGoals,
       savingsGoals,
       categoryReallocations,
+      appPrefs,
     ] = await Promise.all([
       db.wallets.toArray(),
       db.categories.toArray(),
@@ -157,6 +203,7 @@ export function useAccountingSnapshot(): LiveQueryState<AccountingSnapshot> {
       db.monthlyGoals.toArray(),
       db.savingsGoals.toArray(),
       db.categoryReallocations.toArray(),
+      db.appPreferences.get(APP_PREFERENCES_SINGLETON_ID),
     ]);
     return {
       wallets,
@@ -171,6 +218,16 @@ export function useAccountingSnapshot(): LiveQueryState<AccountingSnapshot> {
       monthlyGoals,
       savingsGoals,
       categoryReallocations,
+      ...(appPrefs !== undefined && appPrefs.deletedAt === null
+        ? {
+            preferences: {
+              microLeakageThresholdPaisa: appPrefs.microLeakageThresholdPaisa,
+              microLeakageMode: appPrefs.microLeakageMode,
+              includeDirectRepaymentsInMonthlySavings:
+                appPrefs.includeDirectRepaymentsInMonthlySavings,
+            },
+          }
+        : {}),
     };
   }, [db]);
 

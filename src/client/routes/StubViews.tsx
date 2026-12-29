@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '../auth/auth-context';
 import {
   AlertCircleIcon,
@@ -14,11 +14,12 @@ import {
 import { MoneyAmount } from '../components/MoneyAmount';
 import { CategoriesView } from '../features/categories/CategoriesView';
 import { HistoryView } from '../features/history/HistoryView';
+import { updateIncludeDirectRepaymentsInMonthlySavings } from '../features/income/income-service';
 import { useOnboarding } from '../features/onboarding/onboarding-context';
 import { PinnedSubCategoryTiles } from '../features/transactions/PinnedSubCategoryTiles';
 import { useQuickAdd } from '../features/transactions/quick-add-context';
 import { QuickTemplatesStrip } from '../features/transactions/QuickTemplatesStrip';
-import { WalletsView } from '../features/wallets/WalletsView';
+import { WalletsView, type WalletsSubTab } from '../features/wallets/WalletsView';
 import {
   useCategories,
   useQuickTemplates,
@@ -27,8 +28,11 @@ import {
   useWallets,
 } from '../hooks/useFinPulseData';
 import { useMonth } from '../month/month-context';
+import { usePreferences } from '../preferences/preferences-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { SHORTCUT_DESCRIPTIONS, SHORTCUT_KEYS } from '../shortcuts/shortcuts-context';
+import { getAppDb } from '../storage/local-state';
+import { getDefaultSyncOutbox } from '../sync/outbox';
 import { useSyncBootstrap } from '../sync/sync-context';
 import { useTheme } from '../theme/theme-context';
 import type { AppRouteId } from './route-config';
@@ -94,8 +98,11 @@ function SettingsView({
     actions: { toggle: togglePrivacyMask },
   } = usePrivacyMask();
   const { data: wallets, isLoaded: walletsLoaded } = useWallets();
+  const { preferences } = usePreferences();
   const bootstrap = useSyncBootstrap();
   const { openOnboarding } = useOnboarding();
+  const [acctError, setAcctError] = useState<string | null>(null);
+  const includeDirectRepayments = preferences?.includeDirectRepaymentsInMonthlySavings ?? false;
 
   const statusText =
     status === 'authenticated'
@@ -345,6 +352,46 @@ function SettingsView({
           </div>
 
           <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+            <h2 className="text-base font-semibold text-[var(--text-primary)]">Accounting Rules</h2>
+            <label className="mt-3 flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                name="includeDirectRepaymentsInMonthlySavings"
+                checked={includeDirectRepayments}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  setAcctError(null);
+                  void updateIncludeDirectRepaymentsInMonthlySavings(
+                    getDefaultSyncOutbox(),
+                    getAppDb(),
+                    next,
+                  ).catch((err: unknown) => {
+                    setAcctError(
+                      err instanceof Error ? err.message : 'Unable to save accounting preference.',
+                    );
+                  });
+                }}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[var(--accent)]"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium text-[var(--text-primary)]">
+                  Count direct loan repayments to Off-Budget Savings in This Month’s Savings
+                </span>
+                <span className="mt-1 block max-w-[65ch] text-xs leading-relaxed text-[var(--text-muted)]">
+                  Off by default so Savings Rate reflects income you chose to save. When turned on,
+                  receivable repayments deposited directly into Savings or Investment wallets also
+                  count toward This Month’s Savings (never Total Income).
+                </span>
+              </span>
+            </label>
+            {acctError !== null ? (
+              <p role="alert" className="mt-2.5 text-xs text-[var(--status-rose-fg)]">
+                {acctError}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold text-[var(--text-primary)]">
@@ -456,11 +503,19 @@ function HomeQuickLogView({ onOpenCategories }: { onOpenCategories: () => void }
 export function RouteContent({
   routeId,
   settingsSection,
+  walletsTab = 'overview',
+  focusStudentId = null,
+  focusContactId = null,
+  focusDebtEntryId = null,
   searchFocusSignal = 0,
   onNavigate,
 }: {
   routeId: AppRouteId;
   settingsSection: SettingsSection;
+  walletsTab?: WalletsSubTab;
+  focusStudentId?: string | null;
+  focusContactId?: string | null;
+  focusDebtEntryId?: string | null;
   searchFocusSignal?: number;
   onNavigate: (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => void;
 }) {
@@ -486,8 +541,33 @@ export function RouteContent({
     case 'wallets':
       return (
         <WalletsView
+          activeTab={walletsTab}
+          focusStudentId={focusStudentId}
+          focusContactId={focusContactId}
+          focusDebtEntryId={focusDebtEntryId}
+          onSelectTab={(nextTab) => {
+            onNavigate('wallets', {
+              tab: nextTab === 'overview' ? null : nextTab,
+              student: null,
+              contact: null,
+              debt: null,
+            });
+          }}
+          onClearFocus={() => {
+            onNavigate('wallets', {
+              student: null,
+              contact: null,
+              debt: null,
+            });
+          }}
           onOpenCategories={() => {
             onNavigate('settings', { section: 'categories' });
+          }}
+          onOpenSettings={() => {
+            onNavigate('settings');
+          }}
+          onSearchHistory={(query) => {
+            onNavigate('history', { q: query, range: 'all' });
           }}
         />
       );

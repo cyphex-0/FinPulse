@@ -649,3 +649,64 @@ Executed headless via `tests/unit/history-perf.test.ts` (`performance.now()`, 2,
 - **Editing Linked Fees:** Tapping/editing a linked transfer fee in History intentionally routes to `EditTransferDrawer(tx.linkedParentTransactionId)` so fee and parent transfer stay synchronized.
 - **Recycle Bin (Phase 11):** Soft-deleted rows not undone within the 5-second Undo Toast retain `deletedAt !== null` and remain recoverable for 30 days.
 - **Pure `csv-export.ts` Split:** Keep DOM Blob download logic strictly in `csv-download.ts` so `csv-export.ts` stays importable under DOM-free Node tests.
+
+
+---
+
+## Phase 7: Income, Student-Wise Tuition Tracker & Receivables/Payables Ledger
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **TDD Approach:** Vertical Red → Green slices across 4 confirmed seams (`income-tuition-service`, `debt-service`, History search integration, and `phase7-sync` in real `workerd` D1) using exact integer-paisa worked literals and `fake-indexeddb`, followed by a static `web-design-guidelines` review across all new/modified UI files (fixed `AmountInput` inline alert placement, curly quotes in `DebtDrawers.tsx`, error clear on `"Pay Full"`, `month` input placeholder fallback, and inline error state on the PRD L157 Settings checkbox).
+
+### 1. Summary of Everything Implemented
+
+- **Module 10 & Journey 3 — General Income Logging & Student-Wise Tuition Tracker:**
+  - **Income Drawer (`CreateIncomeDrawer` & `IncomeDrawerProvider`):** Wired globally to desktop **`I` shortcut** (guarded by `overlay-stack.ts`; removed Phase 2 placeholder notice) and exported via `useIncomeDrawer().actions.openNewIncome(preset?)` for Phase 9's Home `+ Add Money` button. Supports **any active wallet** (`WalletPicker filter="all"`), atomic split income, `#tags`, backdating, and notes. Reuses `QuickAddFormBody` with a new `renderWalletHelper` slot displaying `<OffBudgetIncomeNotice />` inline whenever an Off-Budget Savings/Investment wallet is chosen (in both Create and Edit drawers).
+  - **Tuition Student Profiles (`CreateTuitionStudentDrawer`, `EditTuitionStudentDrawer`, `tuition-service.ts`):** CRUD for student name (Bengali UTF-8 safe), monthly fee (integer paisa), expected salary day (1–31, clamped cleanly on shorter months incl. Feb 28/29), optional default receiving wallet, and safe Archive setting `archivedFromMonth` (preserving historical Tuition Boards strictly earlier than `archivedFromMonth`, plus collapsible **Archived Students** restore). Unreferenced students can be soft-deleted; referenced students block deletion and guide users to Archive.
+  - **Monthly Tuition Board (`TuitionBoardView`):** Mounted under **Wallets → Tuition** (`?tab=tuition`), bound strictly to active `MonthSwitcher`. Expected vs. Received summary bar (`Expected`, `Received`, `Pending`, counts, semantic progress bar) derived strictly from Phase 3 `computeTuitionBoard`. 1-tap **Mark Paid** / **Add Payment** opens `MarkTuitionPaidDrawer` pre-filling remaining balance when `PARTIAL`, falling back cleanly to `resolveDefaultIncomeWallet(wallets)` if `defaultWalletId` was archived or deleted, defaulting sub-category to `Tuition`, and accepting any active wallet. Editing/deleting/restoring a linked `income` row in History preserves `tuitionStudentId` and dynamically recomputes `PAID` / `PARTIAL` / `UNPAID`.
+- **Module 11 & Journey 5 — Receivables, Payables & Settled Archive Ledger:**
+  - **Sub-Views under Wallets Tab (`?tab=overview|tuition|receivables|payables|settled`):** Keeps Mobile bottom navigation strictly at 5 tabs while exposing **Receivables (“Owed to Me”)**, **Payables (“I Owe”)**, **Settled Archive**, and **Tuition**. Replaces Phase 5's dashed `Tuition & Debts` reservation with a live summary card + quick jump buttons (leaving the Phase 9 `Savings Center & Sinking Funds` reservation untouched).
+  - **All-Time Live Contact Balances (Zero Duplicated Math):** `debt-invariants.ts` delegates strictly to Phase 3 `computeNetWorth(snapshot, { kind: 'date', localDate: '9999-12-31' })` for Receivables/Payables/Settled views and over-repayment guards, while `WalletsView`'s **Total Net Worth** summary card stays anchored to the selected month-end snapshot (`Include Debts` toggle shows live `+ Receivables - Payables`).
+  - **Explicit Modes & Wallet Scope Rules:** `CreateContactWithDebtDrawer` & `AddDebtMovementDrawer` offer `new_with_wallet` (restricted to On-Budget wallets via `filter="on_budget"` with helper note so `otherOffBudgetDebtDeltaPaisa === 0`) vs. `old_existing_due` (`walletId: null, linkedTransactionId: null`, zero wallet impact). `RepayDebtDrawer` accepts **all active wallets** (`filter="all"`), including direct Off-Budget Savings/Investment deposits/withdrawals, with `"Pay Full"` quick fill and dynamic impact preview reflecting the live **PRD L157** toggle.
+  - **PRD L157 Toggle & Snapshot Wiring:** Added **Accounting Rules** card in `More / Settings` persisting `includeDirectRepaymentsInMonthlySavings` (default `false`) to `appPreferences` singleton via shared `upsertAppPreferences`. Updated `useAccountingSnapshot()` (`useFinPulseData.ts`) to fetch and attach `preferences` so toggling PRD L157 immediately updates live cashflow & savings calculations everywhere. Debt repayments store `countsTowardMonthlySavings: null` so the global toggle applies dynamically.
+  - **Over-Repayment, Negative-Balance & Cascade Guards:** `assertDebtInvariant` blocks over-repayment on create, edit (`replace`), unsafe loan deletion (`remove`), and Undo Toast race-window restores (`restore`) — never allowing silent negative balances. `EditDebtEntryDrawer` handles `old_existing_due` cleanly without a wallet picker or linked-tx assumption and constrains `new_with_wallet` to On-Budget wallets. `softDeleteDebtEntryWithCascade` / `softDeleteTransactionWithLinks` (when deleting `debt_movement` from History) atomically soft-delete **both** `debtEntries` and linked `debt_movement` `transactions`; `restoreDeletedDebtEntry` / `restoreDeletedTransaction` re-validate debt invariants and restore **both** atomically.
+  - **Settled Archive & Resume:** Contacts reaching `৳0` automatically move to **Settled** (`?tab=settled`); adding a new lending/borrowing entry resumes them back into active Receivables or Payables immediately.
+  - **History Search & Cross-Links:** Verified Bengali/English contact names, student names, and debt notes are searchable in Phase 6 History. Wired `<TransactionLinksContext>` in `App.tsx` so clicking `Tuition: <Name>` or `Contact: <Name>` chips (or `"Open Contact Ledger"` inside `EditTransactionDrawer` for `debt_movement` rows) deep-links straight into `/wallets?tab=tuition&student=<id>` or `/wallets?tab=receivables|payables|settled&contact=<id>&debt=<id>`.
+
+### 2. Key Files & Exported Hooks / Contracts
+
+| Path | Key Exports / Role |
+| :--- | :--- |
+| `src/client/features/income/income-service.ts` | `resolveDefaultIncomeWallet`, `findDefaultTuitionSubCategory`, `createIncomeTransaction`, `updateIncludeDirectRepaymentsInMonthlySavings` |
+| `src/client/features/income/income-context.ts`, `IncomeDrawerProvider.tsx`, `IncomeDrawer.tsx`, `OffBudgetIncomeNotice.tsx` | `useIncomeDrawer()` (`openNewIncome`, `openMarkTuitionPaid`, `closeIncomeDrawer`), `<CreateIncomeDrawer />`, `<MarkTuitionPaidDrawer />`, `<OffBudgetIncomeNotice />` |
+| `src/client/features/tuition/tuition-service.ts` | `resolveMarkTuitionPaidDefaults`, `computePendingTuitionItems`, `createTuitionStudent`, `updateTuitionStudent`, `archiveTuitionStudent`, `unarchiveTuitionStudent`, `softDeleteTuitionStudentIfUnreferenced` |
+| `src/client/features/tuition/usePendingTuition.ts` | `usePendingTuition(monthKeyOverride?)` (ready for Phases 8 & 9) |
+| `src/client/features/tuition/TuitionBoardView.tsx` & `TuitionStudentDrawer.tsx` | Monthly Tuition Board & explicit Create/Edit Student drawers |
+| `src/client/features/debts/debt-invariants.ts` | `ALL_TIME_AS_OF_DATE`, `computeLiveContactBalances`, `getLiveContactBalance`, `computeDebtMovementAmountPaisa`, `assertDebtInvariant` |
+| `src/client/features/debts/debt-service.ts` | `partitionContactsByStatus`, `createContactWithInitialDebt`, `updateContact`, `addDebtEntry`, `updateDebtEntryWithCascade`, `softDeleteDebtEntryWithCascade`, `restoreDeletedDebtEntry` |
+| `src/client/features/debts/DebtLedgerView.tsx`, `DebtDrawers.tsx`, `ContactDetailDrawer.tsx` | Receivables / Payables / Settled sub-views, explicit Create/Add/Repay/Edit drawers, chronological Contact detail drawer |
+| `src/client/features/transactions/transaction-service.ts` | Exported `upsertAppPreferences`; added `debt_movement` ↔ `debtEntries` cascade in `softDeleteTransactionWithLinks` & invariant-guarded `restoreDeletedTransaction` |
+| `src/client/hooks/useFinPulseData.ts` | Added `appPreferences` to `useAccountingSnapshot()`; added `useTuitionStudents()`, `useContacts()`, `useDebtEntries()` |
+| `src/client/features/wallets/WalletsView.tsx`, `routes/StubViews.tsx`, `shell/AppShell.tsx`, `App.tsx` | URL-synced Wallets sub-tabs, live summary card, PRD L157 Accounting Rules toggle, `I` shortcut wiring, `<TransactionLinksContext>` deep-links |
+| `tests/unit/income-tuition-service.test.ts`, `tests/unit/debt-service.test.ts`, `tests/worker/phase7-sync.test.ts` | 10 new Phase 7 tests (incl. Journeys 3 & 5, L157 OFF/ON, Undo restore race guard, Bengali search, real `workerd` D1 push/pull) |
+
+### 3. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm test` | PASS | **41/41 test files, 173/173 tests** (`unit`: 142/142, `worker` in `workerd`: 31/31) in `15.30s` |
+| `npm run build` | PASS | Worker `350.49 kB` (`82.26 kB` gzip); client precache 14 entries (`920.47 KiB`); `index-*.js` `882.34 kB` (`228.55 kB` gzip); `sw.js` generated |
+| Static scans | PASS | `WORKER_LEAK=False`; `SRC_EVAL_HITS=0`; `FILES_SCANNED=216 SECRET_HITS=0` |
+| `web-design-guidelines` static review | PASS | Fixed `AmountInput` inline alert placement, curly quotes, `"Pay Full"` error clear, `month` input placeholder, and PRD L157 checkbox error handling |
+
+### 4. Known Caveats & Hooks Ready for Phases 8 & 9
+
+- **Bundle size note:** Client main bundle is `882.34 kB` (`228.55 kB` gzip); Phase 10 should code-split Chart.js cleanly while keeping precached offline launch.
+- **No schema migrations required:** Phase 7 uses Phase 1 tables verbatim (`tuition_students`, `contacts`, `debt_entries`, `transactions.tuition_student_id`, `transactions.source_debt_entry_id`, `app_preferences.include_direct_repayments_in_monthly_savings`).
+- **Hooks Ready:**
+  - **Phase 8 (Review Ritual & In-App Smart Reminders):** Call `usePendingTuition(monthKeyOverride)` (or pure `computePendingTuitionItems(snapshot, monthKey, todayLocalDate)`) to list prior-month unpaid tuitions in the Month-Start Review Ritual and upcoming/overdue tuitions in offline In-App Reminders, and call `useIncomeDrawer().actions.openMarkTuitionPaid(studentId, monthKey)` inline.
+  - **Phase 9 (Home Dashboard Bento & Savings Center):** Wire Home Hero **`+ Add Money`** directly to `useIncomeDrawer().actions.openNewIncome()`, Home Upcoming Strip to `usePendingTuition()` + `openMarkTuitionPaid(...)`, and replace the reserved `Savings Center & Sinking Funds` card in `WalletsView.tsx` (`overview` tab).

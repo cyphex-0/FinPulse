@@ -27,9 +27,12 @@ import {
   type Necessity,
   type SplitLineInput,
 } from './transaction-service';
+import { useDebtEntries } from '../../hooks/useFinPulseData';
+import { OffBudgetIncomeNotice } from '../income/OffBudgetIncomeNotice';
+import { useTransactionLinkCallbacks } from './transaction-hooks';
 import { useUndoToast } from './undo-toast-context';
 
-interface QuickAddFormState {
+export interface QuickAddFormState {
   amountText: string;
   walletId: string;
   subCategoryId: string;
@@ -178,7 +181,7 @@ function PresetChipsBar({
   );
 }
 
-function QuickAddFormBody({
+export function QuickAddFormBody({
   formId,
   role,
   walletFilter,
@@ -193,6 +196,7 @@ function QuickAddFormBody({
   submitError,
   showPresets,
   allowSplit,
+  renderWalletHelper,
   onSubmit,
 }: {
   formId: string;
@@ -209,10 +213,12 @@ function QuickAddFormBody({
   submitError: string | null;
   showPresets: boolean;
   allowSplit: boolean;
+  renderWalletHelper?: (selectedWallet: Wallet | undefined) => React.ReactNode;
   onSubmit: (state: QuickAddFormState, totalPaisa: Paisa, splitLines: SplitLineInput[]) => void;
 }) {
   const [form, setForm] = useState<QuickAddFormState>(initialState);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const selectedWallet = wallets.find((w) => w.id === form.walletId);
 
   const parsedTotal =
     form.amountText.trim().length > 0
@@ -394,6 +400,8 @@ function QuickAddFormBody({
           />
         </div>
       </div>
+
+      {renderWalletHelper !== undefined ? renderWalletHelper(selectedWallet) : null}
 
       {allowSplit ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-3.5 py-2.5">
@@ -859,6 +867,8 @@ export function EditTransactionDrawer({
 }) {
   const { preferences } = usePreferences();
   const { showUndoToast } = useUndoToast();
+  const { data: debtEntries } = useDebtEntries();
+  const { onInspectLinkedDebt, onInspectLinkedTuition } = useTransactionLinkCallbacks();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submittingRef = useRef(false);
@@ -884,6 +894,14 @@ export function EditTransactionDrawer({
   }
 
   if (tx.kind === 'debt_movement') {
+    const linkedDebt =
+      tx.sourceDebtEntryId !== null
+        ? debtEntries.find((d) => d.id === tx.sourceDebtEntryId)
+        : undefined;
+    const canJump =
+      linkedDebt !== undefined &&
+      tx.sourceDebtEntryId !== null &&
+      onInspectLinkedDebt !== undefined;
     return (
       <DrawerFrame
         open
@@ -891,7 +909,22 @@ export function EditTransactionDrawer({
         title="Debt Movement"
         description="Cashflow-isolated loan or repayment entry."
         footer={
-          <div className="flex items-center justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {canJump ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const debtId = tx.sourceDebtEntryId;
+                  if (debtId !== null) {
+                    onClose();
+                    onInspectLinkedDebt(linkedDebt.contactId, debtId);
+                  }
+                }}
+                className="h-10 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                Open Contact Ledger
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={onClose}
@@ -905,8 +938,8 @@ export function EditTransactionDrawer({
         <div className="flex items-start gap-2.5 rounded-xl border border-[var(--status-slate-border)] bg-[var(--status-slate-bg)] p-4 text-xs leading-relaxed text-[var(--status-slate-fg)]">
           <InfoIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Debt movements are managed from the Receivables &amp; Payables ledger (Phase 7) so
-            contact balances and linked wallet entries stay strictly synchronized.
+            Debt movements are edited inside the Receivables &amp; Payables ledger so contact
+            balances and linked wallet entries stay strictly synchronized.
           </p>
         </div>
         <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] px-4 py-3 text-sm">
@@ -993,6 +1026,30 @@ export function EditTransactionDrawer({
         </div>
       }
     >
+      {tx.tuitionStudentId !== null ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--status-emerald-border)] bg-[var(--status-emerald-bg)] px-3.5 py-2.5 text-xs text-[var(--status-emerald-fg)]">
+          <p className="min-w-0 flex-1">
+            Linked tuition payment — editing or deleting this entry automatically recomputes the
+            student’s PAID / PARTIAL / UNPAID status.
+          </p>
+          {onInspectLinkedTuition !== undefined ? (
+            <button
+              type="button"
+              onClick={() => {
+                const sid = tx.tuitionStudentId;
+                if (sid !== null) {
+                  onClose();
+                  onInspectLinkedTuition(sid);
+                }
+              }}
+              className="shrink-0 font-semibold underline"
+            >
+              View Student
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       <QuickAddFormBody
         formId={formId}
         role={role}
@@ -1007,6 +1064,13 @@ export function EditTransactionDrawer({
         submitError={error}
         showPresets={role === 'expense'}
         allowSplit
+        {...(role === 'income'
+          ? {
+              renderWalletHelper: (selectedWallet: Wallet | undefined) => (
+                <OffBudgetIncomeNotice wallet={selectedWallet} />
+              ),
+            }
+          : {})}
         initialState={{
           amountText: formatPaisaForInput(tx.totalAmountPaisa),
           walletId: tx.walletId,

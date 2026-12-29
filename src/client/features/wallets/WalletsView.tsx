@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
+import { computeTuitionBoard } from '../../../shared/accounting/analytics-and-tuition';
 import { computeNetWorth } from '../../../shared/accounting/ledger-and-balances';
-import type { Paisa } from '../../../shared/money';
+import { sumPaisa, type Paisa } from '../../../shared/money';
 import type { Wallet } from '../../../shared/schema';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { EntityBadge } from '../../components/EntityIcons';
@@ -9,6 +10,7 @@ import {
   ArrowDownIcon,
   ArrowLeftRightIcon,
   ArrowUpIcon,
+  BanknoteIcon,
   ChevronDownIcon,
   FolderIcon,
   GripVerticalIcon,
@@ -23,6 +25,9 @@ import { useMonth } from '../../month/month-context';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import { useSyncBootstrap } from '../../sync/sync-context';
+import { DebtLedgerView } from '../debts/DebtLedgerView';
+import { partitionContactsByStatus } from '../debts/debt-service';
+import { useIncomeDrawer } from '../income/income-context';
 import { useOnboarding } from '../onboarding/onboarding-context';
 import { useTransferDrawer } from '../transfers/transfer-context';
 import {
@@ -31,6 +36,7 @@ import {
   softDeleteTransferWithFeeCascade,
 } from '../transfers/transfer-service';
 import { useUndoToast } from '../transactions/undo-toast-context';
+import { TuitionBoardView } from '../tuition/TuitionBoardView';
 import { ReconcileWalletDrawer } from './ReconcileWalletDrawer';
 import { CreateWalletDrawer, EditWalletDrawer } from './WalletDrawer';
 import {
@@ -39,6 +45,16 @@ import {
   reorderWallets,
   unarchiveWallet,
 } from './wallet-service';
+
+export type WalletsSubTab = 'overview' | 'tuition' | 'receivables' | 'payables' | 'settled';
+
+const WALLET_TABS: readonly { id: WalletsSubTab; label: string }[] = [
+  { id: 'overview', label: 'Wallets' },
+  { id: 'tuition', label: 'Tuition' },
+  { id: 'receivables', label: 'Receivables' },
+  { id: 'payables', label: 'Payables' },
+  { id: 'settled', label: 'Settled' },
+];
 
 function WalletRowCard({
   wallet,
@@ -209,15 +225,48 @@ function WalletRowCard({
   );
 }
 
-export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void }) {
+export function WalletsView({
+  activeTab = 'overview',
+  focusStudentId = null,
+  focusContactId = null,
+  focusDebtEntryId = null,
+  onSelectTab,
+  onClearFocus,
+  onOpenCategories,
+  onOpenSettings,
+  onSearchHistory,
+}: {
+  activeTab?: WalletsSubTab;
+  focusStudentId?: string | null;
+  focusContactId?: string | null;
+  focusDebtEntryId?: string | null;
+  onSelectTab?: (tab: WalletsSubTab) => void;
+  onClearFocus?: () => void;
+  onOpenCategories: () => void;
+  onOpenSettings?: () => void;
+  onSearchHistory?: (query: string) => void;
+}) {
   const {
     state: { monthKey, monthLabel },
   } = useMonth();
   const { data: snapshot, isLoaded } = useAccountingSnapshot();
   const bootstrap = useSyncBootstrap();
   const { openNewTransfer, openEditTransfer } = useTransferDrawer();
+  const {
+    actions: { openNewIncome },
+  } = useIncomeDrawer();
   const { openOnboarding } = useOnboarding();
   const { showUndoToast } = useUndoToast();
+
+  const [internalTab, setInternalTab] = useState<WalletsSubTab>('overview');
+  const currentTab = onSelectTab !== undefined ? activeTab : internalTab;
+  const setTab = (next: WalletsSubTab) => {
+    if (onSelectTab !== undefined) {
+      onSelectTab(next);
+    } else {
+      setInternalTab(next);
+    }
+  };
 
   const [includeDebts, setIncludeDebts] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -240,6 +289,17 @@ export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void
     () => computeNetWorth(snapshot, { kind: 'month', monthKey }),
     [snapshot, monthKey],
   );
+  const tuitionBoard = useMemo(() => computeTuitionBoard(snapshot, monthKey), [snapshot, monthKey]);
+  const liveDebtSummary = useMemo(() => {
+    const partitioned = partitionContactsByStatus(snapshot.contacts, snapshot.debtEntries);
+    return {
+      receivableCount: partitioned.receivables.length,
+      receivableTotalPaisa: sumPaisa(partitioned.receivables.map((c) => c.outstandingPaisa)),
+      payableCount: partitioned.payables.length,
+      payableTotalPaisa: sumPaisa(partitioned.payables.map((c) => c.outstandingPaisa)),
+      settledCount: partitioned.settled.length,
+    };
+  }, [snapshot.contacts, snapshot.debtEntries]);
 
   const balanceById = useMemo(
     () => new Map(netWorth.walletBalances.map((wb) => [wb.walletId, wb.balancePaisa])),
@@ -426,6 +486,16 @@ export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void
           </button>
           <button
             type="button"
+            onClick={() => {
+              openNewIncome();
+            }}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3.5 text-xs font-semibold text-[var(--text-primary)] transition-colors hover:bg-[var(--surface-hover)]"
+          >
+            <BanknoteIcon className="h-4 w-4" />
+            <span>Add Income</span>
+          </button>
+          <button
+            type="button"
             disabled={activeWallets.length < 2}
             onClick={() => {
               openNewTransfer();
@@ -448,334 +518,459 @@ export function WalletsView({ onOpenCategories }: { onOpenCategories: () => void
         </div>
       </div>
 
-      {actionError !== null ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-4 py-3 text-xs text-[var(--status-rose-fg)]"
-        >
-          {actionError}
-        </div>
-      ) : null}
-
-      {waitingForBootstrap ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl border border-[var(--status-slate-border)] bg-[var(--status-slate-bg)] px-4 py-3 text-sm text-[var(--status-slate-fg)]"
-        >
-          Checking cloud sync for existing wallets before offering first-time setup…
-        </div>
-      ) : null}
-
-      {/* 3 Core Summary Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <h2 className="text-xs font-medium text-[var(--text-muted)]">On-Budget Total</h2>
-          <MoneyAmount
-            paisa={netWorth.onBudgetTotalPaisa}
-            as="div"
-            className={`mt-2 text-2xl font-semibold tracking-tight ${
-              netWorth.onBudgetTotalPaisa < 0
-                ? 'text-[var(--status-rose-fg)]'
-                : 'text-[var(--text-primary)]'
-            }`}
-          />
-          <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-            Spendable cash shown on Home Dashboard.
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <h2 className="text-xs font-medium text-[var(--text-muted)]">Off-Budget Total</h2>
-          <MoneyAmount
-            paisa={netWorth.offBudgetTotalPaisa}
-            as="div"
-            className="mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)]"
-          />
-          <dl className="mt-2.5 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[var(--text-muted)]">Liquid Savings</dt>
-              <dd>
-                <MoneyAmount
-                  paisa={netWorth.liquidSavingsBalancePaisa}
-                  className="font-medium text-[var(--status-emerald-fg)]"
-                />
-              </dd>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <dt className="text-[var(--text-muted)]">Investments</dt>
-              <dd>
-                <MoneyAmount
-                  paisa={netWorth.investmentsBalancePaisa}
-                  className="font-medium text-[var(--text-secondary)]"
-                />
-              </dd>
-            </div>
-          </dl>
-        </div>
-
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-medium text-[var(--text-muted)]">Total Net Worth</h2>
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
-              <input
-                type="checkbox"
-                name="includeDebts"
-                checked={includeDebts}
-                onChange={(event) => {
-                  setIncludeDebts(event.target.checked);
-                }}
-                className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
-              />
-              <span>Include Debts</span>
-            </label>
-          </div>
-          <MoneyAmount
-            paisa={displayedNetWorth}
-            as="div"
-            className={`mt-2 text-2xl font-semibold tracking-tight ${
-              displayedNetWorth < 0 ? 'text-[var(--status-rose-fg)]' : 'text-[var(--text-primary)]'
-            }`}
-          />
-          {includeDebts ? (
-            <dl className="mt-2.5 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[var(--text-muted)]">+ Receivables</dt>
-                <dd>
-                  <MoneyAmount
-                    paisa={netWorth.totalReceivablesOutstandingPaisa}
-                    className="font-medium text-[var(--status-emerald-fg)]"
-                  />
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[var(--text-muted)]">- Payables</dt>
-                <dd>
-                  <MoneyAmount
-                    paisa={netWorth.totalPayablesOutstandingPaisa}
-                    className="font-medium text-[var(--status-rose-fg)]"
-                  />
-                </dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="mt-1.5 text-xs text-[var(--text-muted)]">
-              On-Budget + Liquid Savings + Investments.
-            </p>
-          )}
-        </div>
+      {/* Sub-navigation keeping mobile bottom bar strictly at 5 tabs */}
+      <div
+        role="tablist"
+        aria-label="Wallets sections"
+        className="flex gap-1 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1"
+      >
+        {WALLET_TABS.map((tab) => {
+          const selected = currentTab === tab.id;
+          const badgeCount =
+            tab.id === 'tuition'
+              ? tuitionBoard.partialCount + tuitionBoard.unpaidCount
+              : tab.id === 'receivables'
+                ? liveDebtSummary.receivableCount
+                : tab.id === 'payables'
+                  ? liveDebtSummary.payableCount
+                  : tab.id === 'settled'
+                    ? liveDebtSummary.settledCount
+                    : 0;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => {
+                setTab(tab.id);
+              }}
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                selected
+                  ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span>{tab.label}</span>
+              {badgeCount > 0 ? (
+                <span className="rounded-full bg-[var(--surface-panel)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text-secondary)] tabular-nums">
+                  {badgeCount}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Empty State when loaded & 0 wallets */}
-      {isLoaded && liveWallets.length === 0 ? (
-        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-6 text-center">
-          <h2 className="text-base font-semibold text-[var(--text-primary)]">No Wallets Yet</h2>
-          <p className="mx-auto mt-1.5 max-w-[52ch] text-sm text-[var(--text-secondary)]">
-            Separate your spendable cash (মানিব্যাগ, bKash) from Off-Budget savings &amp; investments
-            to keep monthly limits accurate.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            {bootstrap.completed ? (
-              <button
-                type="button"
-                onClick={openOnboarding}
-                className="h-10 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
-              >
-                Start Setup Wizard
-              </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                setCreateOpen(true);
-              }}
-              className="h-10 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
-            >
-              Create First Wallet
-            </button>
-          </div>
-        </div>
+      {currentTab === 'tuition' ? (
+        <TuitionBoardView
+          focusStudentId={focusStudentId}
+          {...(onSearchHistory !== undefined ? { onSearchHistoryForStudent: onSearchHistory } : {})}
+        />
+      ) : currentTab === 'receivables' || currentTab === 'payables' || currentTab === 'settled' ? (
+        <DebtLedgerView
+          mode={currentTab}
+          focusContactId={focusContactId}
+          focusDebtEntryId={focusDebtEntryId}
+          {...(onClearFocus !== undefined ? { onClearFocus } : {})}
+          {...(onOpenSettings !== undefined ? { onOpenSettings } : {})}
+          {...(onSearchHistory !== undefined ? { onSearchHistoryForContact: onSearchHistory } : {})}
+        />
       ) : (
-        <div className="space-y-6">
-          {renderGroup(
-            'On-Budget (Spendable)',
-            onBudgetWallets,
-            'No On-Budget wallets yet. Add cash or mobile wallets to track daily spending.',
-          )}
-          {renderGroup(
-            'Off-Budget · Liquid Savings',
-            liquidSavingsWallets,
-            'No Liquid Savings wallets yet. Add one to track monthly savings & emergency runway.',
-          )}
-          {renderGroup(
-            'Off-Budget · Investments',
-            investmentWallets,
-            'No Investment wallets yet. Add mutual funds, DPS, or FDR accounts separately from cash.',
-          )}
-          {otherOffBudgetWallets.length > 0
-            ? renderGroup('Off-Budget · Other', otherOffBudgetWallets, '')
-            : null}
-
-          {archivedWallets.length > 0 ? (
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                aria-expanded={showArchived}
-                onClick={() => {
-                  setShowArchived((prev) => !prev);
-                }}
-                className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              >
-                <ChevronDownIcon
-                  className={`h-4 w-4 transition-transform ${showArchived ? 'rotate-180' : ''}`}
-                />
-                <span>Archived Wallets ({archivedWallets.length})</span>
-              </button>
-              {showArchived ? (
-                <ul className="space-y-2">
-                  {archivedWallets.map((wallet) => (
-                    <WalletRowCard
-                      key={wallet.id}
-                      wallet={wallet}
-                      balancePaisa={balanceById.get(wallet.id) ?? 0}
-                      canMoveUp={false}
-                      canMoveDown={false}
-                      isDragging={false}
-                      onMove={() => {}}
-                      onEdit={() => {}}
-                      onReconcile={() => {}}
-                      onTransfer={() => {}}
-                      onArchiveOrDelete={() => {}}
-                      onUnarchive={() => {
-                        void unarchiveWallet(getDefaultSyncOutbox(), getAppDb(), wallet.id).catch(
-                          (err: unknown) => {
-                            setActionError(
-                              err instanceof Error ? err.message : 'Unable to restore wallet.',
-                            );
-                          },
-                        );
-                      }}
-                      onDragStart={() => {}}
-                      onDragOver={() => {}}
-                      onDrop={() => {}}
-                      onDragEnd={() => {}}
-                    />
-                  ))}
-                </ul>
-              ) : null}
+        <>
+          {actionError !== null ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--status-rose-border)] bg-[var(--status-rose-bg)] px-4 py-3 text-xs text-[var(--status-rose-fg)]"
+            >
+              {actionError}
             </div>
           ) : null}
-        </div>
-      )}
 
-      {/* Recent Transfers (enables full Phase 5 transfer + fee cascade inspection/edit/delete) */}
-      <div className="space-y-3 border-t border-[var(--border-subtle)] pt-6">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-[var(--text-primary)]">Recent Transfers</h2>
-            <p className="text-xs text-[var(--text-muted)]">
-              Press{' '}
-              <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
-                T
-              </kbd>{' '}
-              anytime to move money between wallets.
-            </p>
-          </div>
-        </div>
+          {waitingForBootstrap ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-[var(--status-slate-border)] bg-[var(--status-slate-bg)] px-4 py-3 text-sm text-[var(--status-slate-fg)]"
+            >
+              Checking cloud sync for existing wallets before offering first-time setup…
+            </div>
+          ) : null}
 
-        {recentTransfers.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] px-4 py-4 text-xs text-[var(--text-muted)]">
-            No transfers recorded yet.
-          </p>
-        ) : (
-          <ul className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
-            {recentTransfers.map((tx) => {
-              const sourceName = walletById.get(tx.walletId)?.name ?? 'Unknown';
-              const targetName =
-                tx.targetWalletId !== null
-                  ? (walletById.get(tx.targetWalletId)?.name ?? 'Unknown')
-                  : 'Unknown';
-              const linkedFees = getLinkedFeeTransactions(snapshot.transactions, tx.id);
-              const feeSum = linkedFees.reduce((sum, f) => sum + f.totalAmountPaisa, 0);
+          {/* 3 Core Summary Cards */}
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <h2 className="text-xs font-medium text-[var(--text-muted)]">On-Budget Total</h2>
+              <MoneyAmount
+                paisa={netWorth.onBudgetTotalPaisa}
+                as="div"
+                className={`mt-2 text-2xl font-semibold tracking-tight ${
+                  netWorth.onBudgetTotalPaisa < 0
+                    ? 'text-[var(--status-rose-fg)]'
+                    : 'text-[var(--text-primary)]'
+                }`}
+              />
+              <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+                Spendable cash shown on Home Dashboard.
+              </p>
+            </div>
 
-              return (
-                <li
-                  key={tx.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-[var(--text-primary)]">
-                      {sourceName} → {targetName}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                      <span className="tabular-nums">{tx.date}</span>
-                      {tx.note !== null ? ` · ${tx.note}` : ''}
-                      {linkedFees.length > 0 ? (
-                        <span className="ml-2 inline-flex items-center gap-1 rounded bg-[var(--status-amber-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--status-amber-fg)]">
-                          Fee <MoneyAmount paisa={feeSum} />
-                        </span>
-                      ) : null}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <h2 className="text-xs font-medium text-[var(--text-muted)]">Off-Budget Total</h2>
+              <MoneyAmount
+                paisa={netWorth.offBudgetTotalPaisa}
+                as="div"
+                className="mt-2 text-2xl font-semibold tracking-tight text-[var(--text-primary)]"
+              />
+              <dl className="mt-2.5 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-muted)]">Liquid Savings</dt>
+                  <dd>
                     <MoneyAmount
-                      paisa={tx.totalAmountPaisa}
-                      className="text-sm font-semibold text-[var(--text-primary)]"
+                      paisa={netWorth.liquidSavingsBalancePaisa}
+                      className="font-medium text-[var(--status-emerald-fg)]"
+                    />
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-muted)]">Investments</dt>
+                  <dd>
+                    <MoneyAmount
+                      paisa={netWorth.investmentsBalancePaisa}
+                      className="font-medium text-[var(--text-secondary)]"
+                    />
+                  </dd>
+                </div>
+              </dl>
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-medium text-[var(--text-muted)]">Total Net Worth</h2>
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                  <input
+                    type="checkbox"
+                    name="includeDebts"
+                    checked={includeDebts}
+                    onChange={(event) => {
+                      setIncludeDebts(event.target.checked);
+                    }}
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                  />
+                  <span>Include Debts</span>
+                </label>
+              </div>
+              <MoneyAmount
+                paisa={displayedNetWorth}
+                as="div"
+                className={`mt-2 text-2xl font-semibold tracking-tight ${
+                  displayedNetWorth < 0
+                    ? 'text-[var(--status-rose-fg)]'
+                    : 'text-[var(--text-primary)]'
+                }`}
+              />
+              {includeDebts ? (
+                <dl className="mt-2.5 space-y-1 border-t border-[var(--border-subtle)] pt-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[var(--text-muted)]">+ Receivables</dt>
+                    <dd>
+                      <MoneyAmount
+                        paisa={netWorth.totalReceivablesOutstandingPaisa}
+                        className="font-medium text-[var(--status-emerald-fg)]"
+                      />
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <dt className="text-[var(--text-muted)]">- Payables</dt>
+                    <dd>
+                      <MoneyAmount
+                        paisa={netWorth.totalPayablesOutstandingPaisa}
+                        className="font-medium text-[var(--status-rose-fg)]"
+                      />
+                    </dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="mt-1.5 text-xs text-[var(--text-muted)]">
+                  On-Budget + Liquid Savings + Investments.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Empty State when loaded & 0 wallets */}
+          {isLoaded && liveWallets.length === 0 ? (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-6 text-center">
+              <h2 className="text-base font-semibold text-[var(--text-primary)]">No Wallets Yet</h2>
+              <p className="mx-auto mt-1.5 max-w-[52ch] text-sm text-[var(--text-secondary)]">
+                Separate your spendable cash (মানিব্যাগ, bKash) from Off-Budget savings &amp;
+                investments to keep monthly limits accurate.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {bootstrap.completed ? (
+                  <button
+                    type="button"
+                    onClick={openOnboarding}
+                    className="h-10 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+                  >
+                    Start Setup Wizard
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateOpen(true);
+                  }}
+                  className="h-10 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-panel)] px-4 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-hover)]"
+                >
+                  Create First Wallet
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {renderGroup(
+                'On-Budget (Spendable)',
+                onBudgetWallets,
+                'No On-Budget wallets yet. Add cash or mobile wallets to track daily spending.',
+              )}
+              {renderGroup(
+                'Off-Budget · Liquid Savings',
+                liquidSavingsWallets,
+                'No Liquid Savings wallets yet. Add one to track monthly savings & emergency runway.',
+              )}
+              {renderGroup(
+                'Off-Budget · Investments',
+                investmentWallets,
+                'No Investment wallets yet. Add mutual funds, DPS, or FDR accounts separately from cash.',
+              )}
+              {otherOffBudgetWallets.length > 0
+                ? renderGroup('Off-Budget · Other', otherOffBudgetWallets, '')
+                : null}
+
+              {archivedWallets.length > 0 ? (
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    aria-expanded={showArchived}
+                    onClick={() => {
+                      setShowArchived((prev) => !prev);
+                    }}
+                    className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  >
+                    <ChevronDownIcon
+                      className={`h-4 w-4 transition-transform ${showArchived ? 'rotate-180' : ''}`}
+                    />
+                    <span>Archived Wallets ({archivedWallets.length})</span>
+                  </button>
+                  {showArchived ? (
+                    <ul className="space-y-2">
+                      {archivedWallets.map((wallet) => (
+                        <WalletRowCard
+                          key={wallet.id}
+                          wallet={wallet}
+                          balancePaisa={balanceById.get(wallet.id) ?? 0}
+                          canMoveUp={false}
+                          canMoveDown={false}
+                          isDragging={false}
+                          onMove={() => {}}
+                          onEdit={() => {}}
+                          onReconcile={() => {}}
+                          onTransfer={() => {}}
+                          onArchiveOrDelete={() => {}}
+                          onUnarchive={() => {
+                            void unarchiveWallet(
+                              getDefaultSyncOutbox(),
+                              getAppDb(),
+                              wallet.id,
+                            ).catch((err: unknown) => {
+                              setActionError(
+                                err instanceof Error ? err.message : 'Unable to restore wallet.',
+                              );
+                            });
+                          }}
+                          onDragStart={() => {}}
+                          onDragOver={() => {}}
+                          onDrop={() => {}}
+                          onDragEnd={() => {}}
+                        />
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {/* Recent Transfers (enables full Phase 5 transfer + fee cascade inspection/edit/delete) */}
+          <div className="space-y-3 border-t border-[var(--border-subtle)] pt-6">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                  Recent Transfers
+                </h2>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Press{' '}
+                  <kbd className="rounded border border-[var(--border-strong)] bg-[var(--surface-panel)] px-1 py-0.5 font-sans text-[11px] font-medium text-[var(--text-primary)]">
+                    T
+                  </kbd>{' '}
+                  anytime to move money between wallets.
+                </p>
+              </div>
+            </div>
+
+            {recentTransfers.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] px-4 py-4 text-xs text-[var(--text-muted)]">
+                No transfers recorded yet.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--border-subtle)] overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
+                {recentTransfers.map((tx) => {
+                  const sourceName = walletById.get(tx.walletId)?.name ?? 'Unknown';
+                  const targetName =
+                    tx.targetWalletId !== null
+                      ? (walletById.get(tx.targetWalletId)?.name ?? 'Unknown')
+                      : 'Unknown';
+                  const linkedFees = getLinkedFeeTransactions(snapshot.transactions, tx.id);
+                  const feeSum = linkedFees.reduce((sum, f) => sum + f.totalAmountPaisa, 0);
+
+                  return (
+                    <li
+                      key={tx.id}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-[var(--text-primary)]">
+                          {sourceName} → {targetName}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                          <span className="tabular-nums">{tx.date}</span>
+                          {tx.note !== null ? ` · ${tx.note}` : ''}
+                          {linkedFees.length > 0 ? (
+                            <span className="ml-2 inline-flex items-center gap-1 rounded bg-[var(--status-amber-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--status-amber-fg)]">
+                              Fee <MoneyAmount paisa={feeSum} />
+                            </span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <MoneyAmount
+                          paisa={tx.totalAmountPaisa}
+                          className="text-sm font-semibold text-[var(--text-primary)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            openEditTransfer(tx.id);
+                          }}
+                          aria-label={`Edit transfer from ${sourceName} to ${targetName}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                        >
+                          <PencilIcon className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTransferConfirm({ transferId: tx.id, feeCount: linkedFees.length });
+                          }}
+                          aria-label={`Delete transfer from ${sourceName} to ${targetName}`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--status-rose-bg)] hover:text-[var(--status-rose-fg)]"
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* Live Tuition & Debts Summary + Phase 9 Savings Center Reservation */}
+          <div className="grid gap-4 border-t border-[var(--border-subtle)] pt-6 lg:grid-cols-2">
+            <section
+              aria-label="Tuition and debts summary"
+              className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                  Tuition &amp; Debts
+                </h2>
+                <span className="text-[11px] text-[var(--text-muted)]">Live summary</span>
+              </div>
+              <dl className="space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Pending Tuition ({monthLabel})</dt>
+                  <dd className="flex items-center gap-2">
+                    <MoneyAmount
+                      paisa={tuitionBoard.pendingTotalPaisa}
+                      className="font-semibold text-[var(--status-amber-fg)]"
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        openEditTransfer(tx.id);
+                        setTab('tuition');
                       }}
-                      aria-label={`Edit transfer from ${sourceName} to ${targetName}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+                      className="font-semibold text-[var(--accent)] hover:underline"
                     >
-                      <PencilIcon className="h-3.5 w-3.5" />
+                      Open
                     </button>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Receivables (Owed to Me)</dt>
+                  <dd className="flex items-center gap-2">
+                    <MoneyAmount
+                      paisa={liveDebtSummary.receivableTotalPaisa}
+                      className="font-semibold text-[var(--status-emerald-fg)]"
+                    />
                     <button
                       type="button"
                       onClick={() => {
-                        setTransferConfirm({ transferId: tx.id, feeCount: linkedFees.length });
+                        setTab('receivables');
                       }}
-                      aria-label={`Delete transfer from ${sourceName} to ${targetName}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--status-rose-bg)] hover:text-[var(--status-rose-fg)]"
+                      className="font-semibold text-[var(--accent)] hover:underline"
                     >
-                      <TrashIcon className="h-3.5 w-3.5" />
+                      Open
                     </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[var(--text-secondary)]">Payables (I Owe)</dt>
+                  <dd className="flex items-center gap-2">
+                    <MoneyAmount
+                      paisa={liveDebtSummary.payableTotalPaisa}
+                      className="font-semibold text-[var(--status-rose-fg)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab('payables');
+                      }}
+                      className="font-semibold text-[var(--accent)] hover:underline"
+                    >
+                      Open
+                    </button>
+                  </dd>
+                </div>
+              </dl>
+            </section>
 
-      {/* Reserved Extension Sections for Phases 7 & 9 (zero layout churn later) */}
-      <div className="grid gap-4 border-t border-[var(--border-subtle)] pt-6 lg:grid-cols-2">
-        <section
-          aria-label="Tuition and debts section"
-          className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
-        >
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Tuition &amp; Debts</h2>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-            Reserved for the Student-Wise Tuition Board and Receivables / Payables ledger (Phase 7).
-            Total receivables currently feed into your Net Worth toggle above.
-          </p>
-        </section>
-
-        <section
-          aria-label="Savings center and sinking funds section"
-          className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
-        >
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-            Savings Center &amp; Sinking Funds
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
-            Reserved for Withdrawal Transparency, Month-by-Month Savings Ledger, Sinking Funds, and
-            Emergency Fund Runway (Phase 9).
-          </p>
-        </section>
-      </div>
+            <section
+              aria-label="Savings center and sinking funds section"
+              className="rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--surface-panel)] p-5"
+            >
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Savings Center &amp; Sinking Funds
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                Reserved for Withdrawal Transparency, Month-by-Month Savings Ledger, Sinking Funds,
+                and Emergency Fund Runway (Phase 9).
+              </p>
+            </section>
+          </div>
+        </>
+      )}
 
       {createOpen ? (
         <CreateWalletDrawer

@@ -13,6 +13,7 @@ import { createDefaultPreferences } from '../../../shared/seeds';
 import { formatPaisaForInput, parseAmountInputText } from '../../components/amount-utils';
 import type { FinPulseDatabase } from '../../db';
 import type { SyncOutbox, SyncedBatchWriteOp, SyncedRecordRef } from '../../sync/outbox';
+import { assertDebtInvariant } from '../debts/debt-invariants';
 import {
   getLinkedFeeTransactions,
   restoreTransferWithFeeCascade,
@@ -574,6 +575,29 @@ export async function softDeleteTransactionWithLinks(
       hadTuitionLink: existing.tuitionStudentId,
       hadRecurringRuleId: existing.recurringRuleId,
     };
+  } else if (existing.kind === 'debt_movement' && existing.sourceDebtEntryId !== null) {
+    const linkedDebt = await db.debtEntries.get(existing.sourceDebtEntryId);
+    const refs: SyncedRecordRef[] = [];
+    if (linkedDebt !== undefined && linkedDebt.deletedAt === null) {
+      const contact = await db.contacts.get(linkedDebt.contactId);
+      if (contact !== undefined && contact.deletedAt === null) {
+        const contactEntries = await db.debtEntries.where('contactId').equals(contact.id).toArray();
+        assertDebtInvariant(contact, contactEntries, {
+          mode: 'remove',
+          entry: linkedDebt,
+        });
+      }
+      refs.push({ table: 'debtEntries', id: linkedDebt.id });
+    }
+    refs.push({ table: 'transactions', id: existing.id });
+    await outbox.softDeleteSyncedRecordsBatch(refs);
+    payload = {
+      transactionId: existing.id,
+      kind: existing.kind,
+      label: buildDeleteLabel(existing, 0),
+      restorableRefs: refs,
+      hadDebtEntryId: existing.sourceDebtEntryId,
+    };
   } else {
     const deleted = await outbox.softDeleteSyncedRecord('transactions', existing.id);
     if (deleted === null) {
@@ -612,6 +636,27 @@ export async function restoreDeletedTransaction(
       payload.linkedFeeIds ?? [],
     );
   } else {
+    // Re-validate debt invariants before restoring any deleted debt entry (e.g., if another
+    // repayment happened inside the 5-second Undo window and would push balance < 0).
+    for (const ref of payload.restorableRefs) {
+      if (ref.table === 'debtEntries') {
+        const debtEntry = await db.debtEntries.get(ref.id);
+        if (debtEntry !== undefined && debtEntry.deletedAt !== null) {
+          const contact = await db.contacts.get(debtEntry.contactId);
+          if (contact !== undefined && contact.deletedAt === null) {
+            const contactEntries = await db.debtEntries
+              .where('contactId')
+              .equals(contact.id)
+              .toArray();
+            assertDebtInvariant(contact, contactEntries, {
+              mode: 'restore',
+              entry: debtEntry,
+            });
+          }
+        }
+      }
+    }
+
     const ops: SyncedBatchWriteOp[] = [];
     for (const ref of payload.restorableRefs) {
       if (ref.table === 'transactions') {
@@ -623,6 +668,11 @@ export async function restoreDeletedTransaction(
         const sp = await db.transactionSplits.get(ref.id);
         if (sp !== undefined) {
           ops.push({ table: 'transactionSplits', record: { ...sp, deletedAt: null } });
+        }
+      } else if (ref.table === 'debtEntries') {
+        const de = await db.debtEntries.get(ref.id);
+        if (de !== undefined) {
+          ops.push({ table: 'debtEntries', record: { ...de, deletedAt: null } });
         }
       }
     }
@@ -638,6 +688,35 @@ export async function restoreDeletedTransaction(
     }
   }
   return restoredIds;
+}
+
+/**
+ * Upserts a partial patch onto the synced `appPreferences` singleton record.
+ * Reused by `updatePresetAmounts`, Phase 7 PRD L157 toggle, and future settings.
+ */
+export async function upsertAppPreferences(
+  outbox: SyncOutbox,
+  db: FinPulseDatabase,
+  patch: Partial<
+    Omit<AppPreferences, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt' | 'deviceId' | 'syncSeq'>
+  >,
+): Promise<AppPreferences> {
+  const existing = await db.appPreferences.get(APP_PREFERENCES_SINGLETON_ID);
+  const nowIso = new Date().toISOString();
+  const base =
+    existing !== undefined && existing.deletedAt === null
+      ? existing
+      : createDefaultPreferences({
+          deviceId: 'local',
+          nowIso,
+        });
+
+  return outbox.putSyncedRecord('appPreferences', {
+    ...base,
+    ...patch,
+    id: APP_PREFERENCES_SINGLETON_ID,
+    deletedAt: null,
+  });
 }
 
 export async function updatePresetAmounts(
@@ -664,22 +743,7 @@ export async function updatePresetAmounts(
     }
   }
 
-  const existing = await db.appPreferences.get(APP_PREFERENCES_SINGLETON_ID);
-  const nowIso = new Date().toISOString();
-  const base =
-    existing !== undefined && existing.deletedAt === null
-      ? existing
-      : createDefaultPreferences({
-          deviceId: 'local',
-          nowIso,
-        });
-
-  return outbox.putSyncedRecord('appPreferences', {
-    ...base,
-    id: APP_PREFERENCES_SINGLETON_ID,
-    presetAmountsPaisa: normalized,
-    deletedAt: null,
-  });
+  return upsertAppPreferences(outbox, db, { presetAmountsPaisa: normalized });
 }
 
 /**
