@@ -1,0 +1,9 @@
+# Local Cloudflare Worker secrets for Wrangler dev (.dev.vars is gitignored).
+# Copy this file to .dev.vars and fill in real values locally.
+# NEVER commit real emails, OAuth IDs, secrets, tokens, or private keys.
+
+ALLOWED_EMAIL=
+SESSION_JWT_SECRET=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+DRIVE_TOKEN_ENCRYPTION_KEY=
