@@ -122,3 +122,114 @@ Executed via `npm run bench:d1` (Node `v24.21.0`, ephemeral Miniflare/D1 temp di
   - `src/client/sw.ts` already handles `SKIP_WAITING` messages cleanly for Phase 2's update toast.
   - `src/worker/index.ts` exports `AppType` for future Hono RPC typing if desired.
   - Production D1 database ID remains a zeroed placeholder until Phase 13 deployment.
+
+---
+
+## Phase 1: Core Data Schema, Domain Primitives & Exact Monetary Utilities
+
+- **Status:** Completed (all CLI verification checks passing; zero UI/browser changes in this phase)
+- **Completion Date:** 2026-12-29
+- **TDD Approach:** Vertical Red → Green slices across 7 pre-agreed public seams with worked literal assertions, `fake-indexeddb` for Dexie v4 in Node, and real `workerd` D1 via `@cloudflare/vitest-plugin` `readD1Migrations`/`applyD1Migrations`.
+
+### 1. Summary of Everything Implemented
+
+- Built pure, runtime-neutral shared domain primitives (`src/shared/`) using exact `BigInt` intermediate math (zero floating-point drift, zero DOM/Worker/DB/UI imports):
+  - Shared constants and `SYNC_ENTITY_ORDER` (14 synced tables in topological parent-before-child order).
+  - Signed safe integer-paisa monetary helpers (`parseTakaToPaisa`, `tryParseTakaToPaisa`, `addPaisa`, `subPaisa`, `sumPaisa`, `absPaisa`, `dividePaisaHalfUp`, `percentOfPaisa`, `assertSafePaisa`, `isSafePaisa`) rejecting `NaN`, `±Infinity`, floats, and overflow, normalizing `-0 → 0`, rounding half-up (symmetric half away from zero).
+  - Manual-prefix BDT formatter (`formatBdt`) avoiding `Intl.NumberFormat(..., { currency: 'BDT' })` completely; formats integer digit groups with `en-US` (`western`) or `en-IN` (`lakh_crore`), hides `.00` on whole Taka by default, always displays 2 decimals for fractional paisa, places `-` strictly before `symbol` (`-৳1,234`).
+  - `Asia/Dhaka` default calendar & timezone utilities (`utcToLocalDate`, `utcToLocalMonthKey`, `utcToLocalTimeHHMM`, `daysInMonth`, `clampDayToMonth`, `remainingDaysInMonth`, `addDaysToLocalDate`, `addMonths`, `prevMonth`, `nextMonth`, `compareMonthKeys`, `enumerateMonths`, `enumerateCompletedMonths`, `getLastCompletedMonths`, `getIsoWeekKey`, `getRecurringCycleKey`, `listScheduledDatesInMonth`).
+  - Zero-`eval` recursive-descent inline calculator expression parser (`evaluateExpressionToPaisa`) using exact `BigInt` rational arithmetic (`{ num, den }` reduced via `gcd`), supporting `+`, `-`, `*`, `/`, parentheses, decimals, unary `+`/`-`, length cap (`200`), paren depth cap (`32`), strict character allowlist, half-up rounding to integer paisa, and structured error codes.
+  - Zod v4 (`4.6.7`) validation schemas using v4-current `error:` and `.int()` APIs across the uniform sync envelope, all 14 synced entities, `syncedSnapshotV1Schema`, `deviceLocalStateSchema`, `normalizeTags`, `validateSplitGroup`, and `validateCategoryDepth`.
+  - Pure starter seed factories (`createDefaultPreferences`, `createStarterCategories`, `createStarterWallets`, `ensureGeneralSubCategory`) — never auto-inserted on DB open or cloud restore.
+- Built mirrored **D1 Drizzle SQLite schema** (`src/worker/db/schema.ts`, zero Postgres types, zero `ON DELETE CASCADE`) covering all 14 synced tables plus 2 server-only tables (`sync_state`, `drive_credentials`), with `CHECK` constraints, `snake_case` SQL columns mapped 1-to-1 to `camelCase` JS/Zod/Dexie properties, JSON `TEXT` columns for arrays (`preset_amounts_paisa`, `dismissed_review_months`, `tags`), composite `(sync_seq, id)` + `(deleted_at)` indexes on every synced table, composite `(..., deleted_at)` lookup indexes on D1, unique partial index on `transactions(recurring_rule_id, recurring_cycle_key)`, unique index on `recurring_occurrences(rule_id, cycle_key)`, and unique index on `monthly_goals(month_key)`.
+- Generated split D1 migrations: `drizzle/0000_supreme_omega_red.sql` (schema DDL, 64 statements) and `drizzle/0001_seed_sync_state.sql` (idempotent `INSERT OR IGNORE` initializing `sync_state` row `id = 1, current_seq = 0`).
+- Built mirrored **Dexie.js v4 local schema** (`src/client/db/index.ts`, `DEXIE_DATABASE_NAME = 'finpulse'`, `DEXIE_SCHEMA_VERSION = 1`) with 14 synced `EntityTable` stores + device-local-only `localState`.
+- Added `fake-indexeddb@6.2.9` strictly to `devDependencies` (plus `tests/unit/fake-indexeddb.d.ts` so `tsconfig.node.json` stays free of DOM globals).
+- Updated `vitest.config.ts` to load `./drizzle` via `readD1Migrations()` into the `worker` project as `TEST_MIGRATIONS`.
+- Zero auth endpoints, zero sync network/outbox code, zero Phase 3 accounting formulas, and zero UI views were built (strictly Phase 1 scope).
+
+### 2. Exact Modules & Files Created / Updated
+
+| Path | Responsibility |
+| :--- | :--- |
+| `src/shared/constants.ts` | Schema version, confirmed defaults, `SYNC_ENTITY_ORDER` |
+| `src/shared/money.ts` | Exact `BigInt`-backed signed integer-paisa math & parsing |
+| `src/shared/format.ts` | Manual-prefix BDT formatter (`western` / `lakh_crore`) |
+| `src/shared/calendar.ts` | `Asia/Dhaka` timezone conversion, clamping, completed months, `cycleKey` & recurrence scheduling |
+| `src/shared/calculator.ts` | Zero-`eval` exact rational recursive-descent parser |
+| `src/shared/schema.ts` | Zod v4 entity schemas, sync envelope, invariants, snapshot v1 & local-state schemas |
+| `src/shared/seeds.ts` | Pure starter preference/category/wallet factories & `ensureGeneralSubCategory` |
+| `src/shared/index.ts` | Barrel re-exporting all shared modules incl. `health.ts` |
+| `src/worker/db/schema.ts` | 16 Drizzle SQLite tables (14 synced + `sync_state` + `drive_credentials`) & `SYNCED_TABLES` registry |
+| `drizzle/0000_supreme_omega_red.sql` | Generated D1 DDL (16 tables, indexes, `CHECK` constraints, zero `ON DELETE CASCADE`) |
+| `drizzle/0001_seed_sync_state.sql` | Custom idempotent seed initializing `sync_state (id=1, current_seq=0)` |
+| `src/client/db/index.ts` | Dexie v4 `FinPulseDatabase` class & `createFinPulseDb(name?, options?)` factory |
+| `vitest.config.ts` | Wired `readD1Migrations('./drizzle')` into `worker` test project |
+| `tests/unit/money.test.ts` | 7 unit tests for integer-paisa helpers |
+| `tests/unit/format.test.ts` | 6 unit tests for BDT formatter |
+| `tests/unit/calendar.test.ts` | 8 unit tests for TZ rollover, leap-year clamping, `D_rem`, `cycleKey` & scheduling |
+| `tests/unit/calculator.test.ts` | 6 unit tests incl. rational exactness, errors, injection rejection, zero-`eval` source check |
+| `tests/unit/schema-and-seeds.test.ts` | 5 unit tests for Zod invariants, `debt_movement`, splits, depth, Bengali UTF-8, seeds |
+| `tests/unit/dexie-schema.test.ts` | 3 Dexie v4 tests via `fake-indexeddb` (15 tables, single-col active indexes, unique constraints w/ `null`s) |
+| `tests/unit/fake-indexeddb.d.ts` | Scoped ambient types keeping `tsconfig.node.json` free of `DOM` lib |
+| `tests/worker/d1-schema.test.ts` | 3 `workerd` D1 tests (`sync_state`, `CHECK`/unique/partial-unique, Bengali UTF-8, `EXPLAIN QUERY PLAN`) |
+
+### 3. Locked Schema, Utility & Domain Contracts
+
+- **Locked `transactions.kind` / `debt_entries` Contract (5 Kinds):**
+  - `TRANSACTION_KINDS = ['expense', 'income', 'transfer', 'balance_adjustment', 'debt_movement']`.
+  - `expense` / `income`: `totalAmountPaisa > 0`, `targetWalletId === null`, `sourceDebtEntryId === null`, `subCategoryId` required unless `isSplit === true` (`null` when split); `tuitionStudentId` allowed on `income` only; `recurringRuleId` & `recurringCycleKey` allowed on `expense` only (paired non-null or both null).
+  - `transfer`: `totalAmountPaisa > 0`, distinct non-null `targetWalletId`, `subCategoryId === null`, `isSplit === false`.
+  - `balance_adjustment`: signed non-zero `totalAmountPaisa`, `subCategoryId === null`, `targetWalletId === null`, `sourceDebtEntryId === null`, `isSplit === false`.
+  - `debt_movement`: signed non-zero `totalAmountPaisa` (negative = outflow from `walletId`, positive = inflow into `walletId`), **required non-null `sourceDebtEntryId`**, `subCategoryId === null`, `targetWalletId === null`, `isSplit === false`. Cashflow-isolated from Income, Expense, and Spending Limits in Phase 3 while visible in History Ledger with jump-to-Contact link.
+  - `debt_entries.linked_transaction_id` holds the real SQL FK `REFERENCES transactions(id)` (topological push order: `transactions` #9 → `debtEntries` #13). `transactions.source_debt_entry_id` is intentionally an indexed nullable metadata column **without** a reverse SQL FK to prevent circular FKs. `old_existing_due` enforces `walletId === null && linkedTransactionId === null`.
+- **Dexie vs D1 Indexing Contract (IndexedDB `null` Compound Trap Avoided):**
+  - **D1 SQLite** keeps composite `(..., deleted_at)` indexes: `transactions(date, deleted_at)`, `(wallet_id, deleted_at)`, `(sub_category_id, deleted_at)`, `(tuition_student_id, deleted_at)`, `debt_entries(contact_id, deleted_at)`, `category_reallocations(month_key, deleted_at)`.
+  - **Dexie v4** omits `deletedAt` from active-row compound indexes because IndexedDB excludes records where any key part is `null`. Active-row lookups use single-column indexes (`date`, `walletId`, `subCategoryId`, `tuitionStudentId`, `contactId`, `monthKey`) with `.filter(r => r.deletedAt === null)`. Standalone `deletedAt` indexes strictly soft-deleted Trash rows.
+  - `[syncSeq+id]` is indexed on all 14 synced tables in both D1 and Dexie (`syncSeq` is always `>= 0` integer, `id` always non-null string).
+  - `&[recurringRuleId+recurringCycleKey]` in Dexie enforces uniqueness on non-null pairs while skipping normal `null` rows (verified in `fake-indexeddb`).
+  - Zero boolean fields are indexed in Dexie.
+- **Dexie v4 Database & Exact Table Names (`DEXIE_DATABASE_NAME = 'finpulse'`, `DEXIE_SCHEMA_VERSION = 1`):**
+  - 14 synced tables (matching `SYNC_ENTITY_ORDER`): `appPreferences`, `categories`, `wallets`, `contacts`, `tuitionStudents`, `savingsGoals`, `monthlyGoals`, `recurringRules`, `transactions`, `transactionSplits`, `quickTemplates`, `recurringOccurrences`, `debtEntries`, `categoryReallocations`.
+  - 1 device-local-only table (never synced, never exported): `localState` (keyed by `'key'`).
+- **Server-Only D1 Tables (Excluded from Dexie & Sync):**
+  - `sync_state`: single row (`CHECK (id = 1)`, `CHECK (current_seq >= 0)`), initialized by `0001_seed_sync_state.sql` to `(id = 1, current_seq = 0, updated_at = '1970-01-01T00:00:00.000Z')`.
+  - `drive_credentials`: single row (`CHECK (id = 1)`), stores `encrypted_refresh_token`, `encryption_iv`, `key_version`, `scope`, `drive_folder_id`, `last_backup_at`, `last_backup_file_id`, `last_backup_checksum`, `created_at`, `updated_at`.
+- **Weekly `cycleKey` Contract:** Anchored scheduled local date `YYYY-MM-DD` (stepped by `±7 × k` days from `anchorDate`, never `YYYY-MM`). `monthly` = `YYYY-MM`, `quarterly` = `YYYY-Q[1-4]`, `yearly` = `YYYY`. Auxiliary `getIsoWeekKey(localDate)` provided for display labels (`YYYY-Www`).
+- **Starter Defaults (Pure Factories Only):** `currencySymbol: '৳'`, `groupingMode: 'western'`, `hideWholeDecimals: true`, `timezone: 'Asia/Dhaka'`, `presetAmountsPaisa: [2000, 3000, 5000, 10000]`, `microLeakageThresholdPaisa: 5000`, `microLeakageMode: 'want_only'`, `showAllTimeSavingsOnHome: false`, `includeDirectRepaymentsInMonthlySavings: false`, `dailyCheckInEnabled: true`, `dailyCheckInTime: '22:00'`, `upcomingBillReminderDays: 3`, `tuitionReminderEnabled: true`, `weeklyBackupReminderEnabled: true`, `theme: 'system'`, `DEFAULT_NECESSITY: 'essential'`, `"General"` sub-category convention under all 4 starter parents (`মানিব্যাগ` default On-Budget wallet, `bKash` On-Budget, `Savings Wallet` Off-Budget `savings`).
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm install --save-dev fake-indexeddb` | PASS | Added `fake-indexeddb` to `devDependencies` (zero peer conflicts) |
+| `npm run db:generate` + `--custom --name seed_sync_state` | PASS | 16 tables generated; `0000_supreme_omega_red.sql` + `0001_seed_sync_state.sql` |
+| `npm run db:pragmas:check` | PASS | `filesScanned: 2, filesAffected: 0`, zero `ON DELETE CASCADE` warnings |
+| Ephemeral `wrangler d1 migrations apply finpulse-local --local --persist-to <tmp>` | PASS | 64 + 2 SQL statements applied cleanly; `table_count: 16`; `sync_state` = `(1, 0, '1970-01-01T00:00:00.000Z')`; temp dir deleted |
+| `npm run lint` | PASS | 0 errors, 0 warnings (Zod v4 `error:` / `.int()` clean) |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, and `node` tsconfigs all exit 0 |
+| `npm test` | PASS | 10/10 test files, 47/47 tests (`unit`: 41/41, `worker` in `workerd`: 6/6) in `2.62s` |
+| `EXPLAIN QUERY PLAN` (`d1-schema.test.ts`) | PASS | Confirmed `idx_transactions_sync_seq_id` index usage on `(sync_seq, id)` pull query |
+| `npm run build` | PASS | Worker `41.65 kB` (`11.85 kB` gzip); client precache 14 entries (`248.54 KiB`); `sw.js` generated |
+| Worker bundle leak check (`Select-String` on `dist/finpulse/index.js`) | PASS | `False` — zero `dexie`, `fake-indexeddb`, `chart.js`, `workbox`, or `react-dom` leakage |
+
+### 5. Known Caveats & Hooks Ready for Phases 2, 3 & 4
+
+- **Zod v4 strict lint note:** `@typescript-eslint/no-deprecated` flags Zod v3-style `message:` and `.int().safe()`. Always use `error:` and `.int()` going forward.
+- **`fake-indexeddb` typing:** `tests/unit/fake-indexeddb.d.ts` intentionally shadows `fake-indexeddb`'s DOM-dependent declarations inside `tsconfig.node.json` so Node scripts remain DOM-free.
+- **No `delete` cascading on D1 or Dexie:** Domain deletes set `deletedAt` ISO strings; hard purge (30-day Trash) must always run children before parents.
+- **Hooks for Phase 2 (Auth & App Shell):**
+  - Reuse `formatBdt` inside the Privacy Mask display primitive (`src/shared/format.ts`).
+  - Use `DEFAULT_TIMEZONE`, `utcToLocalMonthKey`, `prevMonth`, `nextMonth` for the top-bar Month Switcher (`YYYY-MM`).
+  - Store device-local auth/profile/privacy state in Dexie `localState` (`localState` keys match `deviceLocalStateSchema`).
+- **Hooks for Phase 3 (Accounting Engine):**
+  - Consume `src/shared/` types, `sumPaisa`/`addPaisa`/`subPaisa`/`dividePaisaHalfUp`, `remainingDaysInMonth`, `enumerateMonths`, `getLastCompletedMonths`, and `listScheduledDatesInMonth` directly.
+  - Handle `kind === 'debt_movement'` explicitly: route into `NetLendingOutflow_M` (On-Budget) or Off-Budget direct repayment rules (PRD L157 toggle `includeDirectRepaymentsInMonthlySavings` / Payable withdrawal) — never into `TotalIncome_M`, `OnBudgetIncome_M`, `OnBudgetExpense_M`, or Spending Limits.
+  - Exclude `deletedAt !== null` from all calculations.
+- **Hooks for Phase 4 (Sync Engine):**
+  - Iterate `SYNC_ENTITY_ORDER` strictly; use `SYNCED_TABLES` registry in `src/worker/db/schema.ts`.
+  - Increment `sync_state` (`id = 1`) as the first statement of each accepted D1 `db.batch()` chunk (max **`50` statements** locked in Phase 0), stamping conditional LWW upserts with the updated `current_seq`.
+  - Pull using `(sync_seq, id)` composite index with continuation token `(snapshotSeq, tableIndex, lastSeq, lastId)`; update Dexie `localState.lastSyncedSeq` atomically only after final page completes.
+  - Handle `transactions` unique partial index `(recurring_rule_id, recurring_cycle_key)` and `recurring_occurrences` unique `(rule_id, cycle_key)` conflicts by adopting the winning server record and dropping the duplicate locally.
+  - Phase 11 JSON backup envelopes can embed `syncedSnapshotV1Schema` (`schemaVersion: 1`) verbatim.
