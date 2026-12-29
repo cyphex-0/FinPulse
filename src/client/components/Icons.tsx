@@ -600,3 +600,21 @@ export function TrendingUpIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function TrendingDownIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="m3 7 6 6 4-4 8 8" />
+      <path d="M15 17h6v-6" />
+    </BaseIcon>
+  );
+}
+
+export function PieChartIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+      <path d="M22 12A10 10 0 0 0 12 2v10Z" />
+    </BaseIcon>
+  );
+}

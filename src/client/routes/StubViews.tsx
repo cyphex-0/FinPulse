@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useAuth } from '../auth/auth-context';
 import {
   AlertCircleIcon,
@@ -11,6 +11,8 @@ import {
   SunIcon,
 } from '../components/Icons';
 import { MoneyAmount } from '../components/MoneyAmount';
+import { ChartErrorBoundary } from '../features/analytics/ChartErrorBoundary';
+import type { TrendWindow } from '../features/analytics/analytics-types';
 import { CategoriesView } from '../features/categories/CategoriesView';
 import { HomeDashboardView } from '../features/dashboard/HomeDashboardView';
 import { GoalsView } from '../features/goals/GoalsView';
@@ -23,7 +25,6 @@ import { useReviewRitual } from '../features/review/review-context';
 import { updateShowAllTimeSavingsOnHome } from '../features/savings/savings-service';
 import { WalletsView, type WalletsSubTab } from '../features/wallets/WalletsView';
 import { useWallets } from '../hooks/useFinPulseData';
-import { useMonth } from '../month/month-context';
 import { usePreferences } from '../preferences/preferences-context';
 import { usePrivacyMask } from '../privacy/privacy-context';
 import { SHORTCUT_DESCRIPTIONS, SHORTCUT_KEYS } from '../shortcuts/shortcuts-context';
@@ -37,42 +38,22 @@ export type SettingsSection = 'general' | 'categories' | 'recurring' | 'goals' |
 
 const PRIVACY_PREVIEW_PAISA = 1250000; // ৳12,500 sample strictly for masking verification
 
-function StubRoutePanel({
-  title,
-  description,
-  milestoneNote,
-}: {
-  title: string;
-  description: string;
-  milestoneNote: string;
-}) {
-  const {
-    state: { monthKey, monthLabel },
-  } = useMonth();
+const AnalyticsViewLazy = lazy(() =>
+  import('../features/analytics/AnalyticsView').then((mod) => ({
+    default: mod.AnalyticsView,
+  })),
+);
 
-  return (
-    <section className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
-          {title}
-        </h1>
-        <p className="mt-1 max-w-[65ch] text-sm text-[var(--text-secondary)]">{description}</p>
-      </div>
-
-      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
-          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Workspace Ready</h2>
-          <span className="rounded-md bg-[var(--surface-panel)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] tabular-nums">
-            {monthLabel} ({monthKey})
-          </span>
-        </div>
-        <p className="mt-3 max-w-[65ch] text-sm leading-relaxed text-[var(--text-secondary)]">
-          {milestoneNote}
-        </p>
-      </div>
-    </section>
-  );
-}
+const analyticsRouteSkeleton = (
+  <div role="status" aria-live="polite" className="space-y-4">
+    <span className="sr-only">Loading analytics…</span>
+    <div className="h-24 animate-pulse rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]" />
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div className="h-64 animate-pulse rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]" />
+      <div className="h-64 animate-pulse rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]" />
+    </div>
+  </div>
+);
 
 function SettingsView({
   section,
@@ -490,6 +471,7 @@ export function RouteContent({
   focusStudentId = null,
   focusContactId = null,
   focusDebtEntryId = null,
+  analyticsWindow = 6,
   searchFocusSignal = 0,
   onNavigate,
 }: {
@@ -500,6 +482,7 @@ export function RouteContent({
   focusStudentId?: string | null;
   focusContactId?: string | null;
   focusDebtEntryId?: string | null;
+  analyticsWindow?: TrendWindow;
   searchFocusSignal?: number;
   onNavigate: (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => void;
 }) {
@@ -534,11 +517,24 @@ export function RouteContent({
       return <HistoryView searchFocusSignal={searchFocusSignal} />;
     case 'analytics':
       return (
-        <StubRoutePanel
-          title="Analytics"
-          description="Offline monthly charts, neutralization indicators, and micro-leakage insights."
-          milestoneNote="Chart.js visualizations, donut drill-downs, Essential vs. Want splits, and 6M/1Y savings curves arrive in Phase 10."
-        />
+        <ChartErrorBoundary title="Analytics could not be loaded.">
+          <Suspense fallback={analyticsRouteSkeleton}>
+            <AnalyticsViewLazy
+              trendWindow={analyticsWindow}
+              onSelectTrendWindow={(nextWindow) => {
+                onNavigate('analytics', {
+                  window: nextWindow === 6 ? null : '12',
+                });
+              }}
+              onOpenCategories={() => {
+                onNavigate('settings', { section: 'categories', rule: null });
+              }}
+              onOpenGoals={() => {
+                onNavigate('settings', { section: 'goals', rule: null });
+              }}
+            />
+          </Suspense>
+        </ChartErrorBoundary>
       );
     case 'wallets':
       return (

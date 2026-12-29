@@ -850,3 +850,75 @@ Defined in **`src/client/components/bento-tokens.ts`**:
 - **Hooks Ready:**
   - **Phase 10 (Offline Analytics):** Import shared layout/card classes from `src/client/components/bento-tokens.ts`; reuse `useAccountingSnapshot()`, `computeFullAccountingState`, `usePrivacyMask()`, `<MoneyAmount />`, and Phase 6's `<TransactionRow />` for tap-to-drill lists.
   - **Phase 11 (Trash, PIN, Backup & Consolidated Settings):** `softDeleteSavingsGoal` tombstones (`deletedAt !== null`) are ready for 30-day Trash listing/restoration alongside transactions; `appPreferences.showAllTimeSavingsOnHome` and `savingsGoals` are already included in `SYNC_ENTITY_ORDER` and `syncedSnapshotV1Schema`.
+
+
+---
+
+## Phase 10: Offline Monthly Analytics, Charts & Money Waste Detector
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA/offline verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **Approach:** Pure DOM-free Phase 3 adapter (`analytics-adapter.ts`), tree-shaken Chart.js v4.6.4 + `react-chartjs-2` v6.0.2 code-split behind `React.lazy` & precached by Workbox `injectManifest`, zero new npm dependencies, strict Privacy Mask (`****`) across Canvas ticks/tooltips/data labels/KPIs/percentages/SSR, static `web-design-guidelines` review pass (`aria-pressed` on interactive chart/waste buttons, `formatMonthLabel` on consecutive overspend ranges, threshold input masked & disabled while Privacy Mask is ON, `SubmitEvent` React 19.3 typing), and CLI-only verification (no browser launched).
+
+### 1. Summary of Everything Implemented
+
+- **Code-Split Offline Chart.js Infrastructure (`src/client/features/analytics/charts/`):**
+  - `registerCharts.ts`: Tree-shaken Chart.js v4 registration (`ArcElement`, `BarController`, `BarElement`, `LineController`, `LineElement`, `PointElement`, `CategoryScale`, `LinearScale`, `Tooltip`, `Legend`, `Filler`, plus local `fpMaskedDataLabelsPlugin`).
+  - `analytics-theme.ts` (DOM-free pure light/dark fallbacks & goal tone mappers) + `readAnalyticsChartTheme.ts` (live CSS custom-property reader redrawing cleanly on theme toggle) — zero CDN fonts/scripts.
+  - `analytics-chart-utils.ts` (DOM-free pure tick/tooltip/data-label helpers) + `usePrefersReducedMotion.ts` (SSR-safe `matchMedia` hook disabling Chart.js animations under `prefers-reduced-motion`).
+  - **`fpMaskedDataLabelsPlugin` / `drawMaskedDataLabels`:** Zero-dependency local `afterDatasetsDraw` plugin reading live `{ isMasked, labels, textColor, axis }` directly from `chart.options.plugins.fpMaskedDataLabels` on every draw (zero stale closures when pressing `P` or toggling Light/Dark theme). Positions negative vertical bar labels cleanly below the bar inside canvas bounds (`layout.padding.bottom = 24`).
+- **Pure Data Adapter & Live Drill-Down State (`analytics-types.ts`, `analytics-adapter.ts`):**
+  - Calls `computeFullAccountingState(snapshot, monthKey, { todayLocalDate })` once per render and verifies exact integer-paisa reconciliation deltas vs. the KPI strip (`categorySumDeltaPaisa`, `essentialWantDeltaPaisa`, `walletSpendingDeltaPaisa`, `dailyTrendDeltaPaisa`, `incomeDeltaPaisa`, `savingsBarSignedDeltaPaisa`, `savingsConservationDriftPaisa`).
+  - **Exact Formula 5 `Savings` Bar Parity:** Excludes internal `Savings ↔ Investment` transfers and mirrors `debtEntry.countsTowardMonthlySavings ?? preferences.includeDirectRepaymentsInMonthlySavings` for direct Off-Budget receivable repayments (verified 1:1 in unit tests for both L157 OFF and ON).
+  - **Live Derived Drill-Down:** `AnalyticsView` stores only minimal `DrillDownKey` descriptors and resets both `drillDownKey` and Donut `activeParentId` whenever `monthKey` changes (React 19 adjust-state-during-render, zero `useEffect` cascade). Every edit/delete/undo recomputes totals, labels, and matching `transactionIds` live, auto-closing the panel cleanly if a drilled slice becomes empty.
+- **Monthly KPI Strip (`AnalyticsKpiStrip.tsx`):** `Opening Rollover` (+ `introducedOpeningBalancePaisa` footnote when `> 0`), `Total Income` (+ `offBudgetIncomePaisa` footnote when `> 0`), `On-Budget Expense` (+ MoM badge gracefully omitted when prior month is `৳0`), `Net Savings` (`Savings Rate %` over `TotalIncome_M`), and `Closing Balance`.
+- **6 Offline Chart.js Visualizations (`AnalyticsChartsSection.tsx`):**
+  1. `CategoryDonutChart`: Parent → Sub-Category Donut drill-down w/ breadcrumb back button + accessible slice buttons.
+  2. `DailySpendingChart`: Day 1–31 bars + dashed `Daily Limit` (when set) / `Daily Avg` line + automatic Rose spike highlights (`2n * amount > 3n * ref`) + spike-day jump buttons.
+  3. `CashflowGroupedBarChart`: Selected-month 3 bars (`Total Income`, `On-Budget Expense`, `Net Savings` supporting negative bars below `৳0`) w/ `fpMaskedDataLabels` and Off-Budget Income footnote.
+  4. `WalletSpendingChart`: Horizontal bar chart ranked descending (Bengali UTF-8 safe, masked X-axis ticks & data labels).
+  5. `GoalNeutralizationChart`: Multi-month (`6M`/`1Y`) bars with non-color icon cues (`Emerald` On Track, `Blue` Neutralized + scale icon, `Amber` Partial + scale icon, `Rose` Over/Unadjusted/Pending + alert icon, `Slate` No Limit) + click-to-drill & `"Open <Month>"` jump button.
+  6. `MultiMonthTrendCharts`: Side-by-side `6M`/`1Y` `Income vs. Expense Trend` line and `Cumulative Wealth Growth` curve (`Total Wealth` solid vs. `Liquid Savings` dashed).
+- **Money Waste & Leakage Detector (`WasteDetectorSection.tsx`):**
+  - `Essential vs. Want` line-item split (neutral 50/50 bar + `****` % when masked) with click-to-drill buckets.
+  - Configurable `Micro-Leakage` (default `want_only <= ৳50`, instant `Want Only` / `All` toggle + draft threshold input w/ **Apply** persisted to synced `appPreferences` via `upsertAppPreferences`; label/value/button masked & disabled while Privacy Mask is ON).
+  - `Recurring Overspend Callouts` (2+ consecutive months over effective cap after single-month reallocations, formatted with `formatMonthLabel`).
+  - Receipt-level `Top 5 Biggest Expenses` (split bills counted once) with click-to-drill + direct Edit action.
+- **Tap-to-Drill (`AnalyticsDrillDownPanel.tsx`):** Reuses Phase 6 `<TransactionRow />` (`openEditTransaction`, `softDeleteTransactionWithLinks`, `restoreDeletedTransaction`, `useUndoToast`), renders honest split-receipt reconciliation notes whenever line-item slices include split receipts, and supports `"Open <Month>"` navigation on multi-month goal bars.
+- **Route, ErrorBoundary & URL Hygiene (`StubViews.tsx`, `App.tsx`, `ChartErrorBoundary.tsx`):** Lazy-loads `AnalyticsView` + `AnalyticsChartsSection` inside `ChartErrorBoundary` + `<Suspense>`; syncs `?window=6|12` while preserving `?month=YYYY-MM` and clears `?window=` when navigating away from `/analytics`. Added `TrendingDownIcon` & `PieChartIcon` to `Icons.tsx`.
+
+### 2. Chart.js Code-Split & Offline SW Precache Verification
+
+| Artifact | Raw Size | Gzip Size | Chart.js Present | In `dist/client/sw.js` |
+| :--- | :--- | :--- | :--- | :--- |
+| `dist/client/assets/index-BYR1NLIi.js` (Home / shell) | `1,090.84 kB` (`1,090,845 B`) | `272.20 kB` | **`False`** (off critical path) | Yes |
+| `dist/client/assets/AnalyticsView-DYCdeWCf.js` | `36.42 kB` (`36,426 B`) | `9.17 kB` | No (lazy view wrapper) | **`True`** |
+| `dist/client/assets/AnalyticsChartsSection-B2R_Idkp.js` | `233.56 kB` (`233,565 B`) | `77.29 kB` | **`True`** (`HAS_PLUGIN=True`) | **`True`** |
+| `dist/finpulse/index.js` (Cloudflare Worker) | `350.49 kB` | `82.26 kB` | `WORKER_LEAK=False` | N/A |
+
+- **SW Precache Manifest:** `16 entries (1393.33 KiB)` (up from Phase 9's `14 entries (1127.34 KiB)` — both lazy Analytics chunks precached for 100% offline use).
+
+### 3. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client` (incl. `tests/ui`), `sw`, `worker`, and `node` (DOM-free!) all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm test` | PASS | **53/53 test files, 211/211 tests** (`unit` + `ui` + `worker` in `workerd`) in `15.27s` |
+| `npm run build` | PASS | Worker `350.49 kB`; lazy Analytics & Chart.js chunks split cleanly & precached |
+| Static security & purity scans | PASS | `HAS_CHARTJS=False` on main chunk; `IN_SW=True` on both lazy chunks; `WORKER_LEAK=False`; `SRC_EVAL_HITS=0`; `FILES_SCANNED=283 SECRET_HITS=0` |
+| `web-design-guidelines` static review | PASS | `aria-pressed` added on chart/waste buttons, `formatMonthLabel` on callout ranges, masked/disabled threshold input under Privacy Mask, `SubmitEvent` typing |
+
+### 4. New Tests Added
+
+- `tests/unit/analytics-adapter.test.ts` (7 tests: KPI/chart/split/Top 5 reconciliation, internal `Savings ↔ Inv` exclusion, L157 OFF/ON Savings bar parity, Parent→Sub sums & fallback, live drill-down auto-close, Micro-Leakage `want_only`/`all` + threshold + `fake-indexeddb` persistence, Journey 4 Neutralization classification, 2+ consecutive months overspend honoring single-month reallocations, MoM omission on `৳0` prior month, `6M`/`1Y` curves & Liquid vs. Wealth separation).
+- `tests/unit/analytics-chart-privacy.test.ts` (5 tests: Y/X tick mask, tooltip mask w/ exact paisa unmasked, data label mask, DOM-free light/dark fallback theme, `drawMaskedDataLabels` dynamic options + negative bar positioning below `barBase`).
+- `tests/ui/phase10-privacy-mask.test.tsx` (3 SSR tests auditing `AnalyticsKpiStrip`, `WasteDetectorSection`, and `AnalyticsDrillDownPanel` under `isMasked: true` — zero leaked `৳`, digits, negative signs, or `%` values).
+
+### 5. Caveats & Hooks Ready for Phases 11–12
+
+- **Zero schema migrations:** `DEXIE_SCHEMA_VERSION = 1` and D1 Drizzle migrations remain unchanged (`appPreferences.microLeakageThresholdPaisa` and `microLeakageMode` existed from Phase 1).
+- **Hooks ready for Phases 11–12:**
+  - **Phase 11 (Trash, PIN, Backup & Consolidated Settings):** `appPreferences.microLeakageThresholdPaisa` and `microLeakageMode` are already inside `SYNC_ENTITY_ORDER` / `syncedSnapshotV1Schema` and sync cleanly across backups; soft-deleted transactions from `AnalyticsDrillDownPanel` remain recoverable for 30-day Trash restoration.
+  - **Phase 12 (Drive Backup & Security/Privacy Audit):** Audit Chart.js canvases, tooltips, axes, data labels, and Analytics controls live in browser alongside the rest of the app (static/SSR Privacy Mask coverage already locked by `tests/ui/phase10-privacy-mask.test.tsx` and `tests/unit/analytics-chart-privacy.test.ts`).

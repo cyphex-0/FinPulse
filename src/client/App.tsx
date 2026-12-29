@@ -68,6 +68,9 @@ function WorkspaceRouter() {
         params.delete('contact');
         params.delete('debt');
       }
+      if (routeId !== 'analytics') {
+        params.delete('window');
+      }
       if (searchOverride !== undefined) {
         for (const [key, value] of Object.entries(searchOverride)) {
           if (value === null) {
@@ -120,6 +123,7 @@ function WorkspaceRouter() {
   const focusStudentId = parsedSearch.get('student');
   const focusContactId = parsedSearch.get('contact');
   const focusDebtEntryId = parsedSearch.get('debt');
+  const analyticsWindow: 6 | 12 = parsedSearch.get('window') === '12' ? 12 : 6;
 
   const routeTitle = getRouteDefinition(activeRoute).pageTitle;
   useDocumentTitle(canAccessLocalApp ? `${routeTitle} · FinPulse` : 'Sign In · FinPulse');
@@ -154,6 +158,7 @@ function WorkspaceRouter() {
           focusStudentId={focusStudentId}
           focusContactId={focusContactId}
           focusDebtEntryId={focusDebtEntryId}
+          analyticsWindow={analyticsWindow}
           searchFocusSignal={searchFocusSignal}
           reAuthOpen={reAuthOpen}
           onReAuthOpenChange={setReAuthOpen}
@@ -173,6 +178,7 @@ function WorkspaceAuthenticatedProviders({
   focusStudentId,
   focusContactId,
   focusDebtEntryId,
+  analyticsWindow,
   searchFocusSignal,
   reAuthOpen,
   onReAuthOpenChange,
@@ -186,6 +192,7 @@ function WorkspaceAuthenticatedProviders({
   focusStudentId: string | null;
   focusContactId: string | null;
   focusDebtEntryId: string | null;
+  analyticsWindow: 6 | 12;
   searchFocusSignal: number;
   reAuthOpen: boolean;
   onReAuthOpenChange: (open: boolean) => void;
@@ -266,6 +273,7 @@ function WorkspaceAuthenticatedProviders({
                         focusStudentId={focusStudentId}
                         focusContactId={focusContactId}
                         focusDebtEntryId={focusDebtEntryId}
+                        analyticsWindow={analyticsWindow}
                         searchFocusSignal={searchFocusSignal}
                         onNavigate={onNavigate}
                       />
