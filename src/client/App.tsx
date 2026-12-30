@@ -10,6 +10,11 @@ import {
   subscribeToLocalBackupTimestamp,
 } from './features/backup/backup-service';
 import { partitionContactsByStatus } from './features/debts/debt-service';
+import { createDriveApiClient } from './features/drive/drive-api-client';
+import {
+  computeLatestBackupTimestamp,
+  subscribeToDriveBackupTimestamp,
+} from './features/drive/drive-backup-service';
 import { IncomeDrawerProvider } from './features/income/IncomeDrawerProvider';
 import { OnboardingGate } from './features/onboarding/OnboardingGate';
 import { RecurringProvider } from './features/recurring/RecurringProvider';
@@ -51,6 +56,9 @@ function Phase11MaintenanceBridge({ onOpenBackups }: { onOpenBackups: () => void
     actions: { setBackupReminderSource },
   } = useReminderEngine();
   const onOpenBackupsRef = useRef(onOpenBackups);
+  const lastLocalRef = useRef<string | null>(null);
+  const lastDriveRef = useRef<string | null>(null);
+  const pushCombinedStatusRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     onOpenBackupsRef.current = onOpenBackups;
@@ -58,9 +66,9 @@ function Phase11MaintenanceBridge({ onOpenBackups }: { onOpenBackups: () => void
 
   useEffect(() => {
     const db = getAppDb();
-    const pushStatus = (lastBackupAt: string | null) => {
+    const pushCombinedStatus = () => {
       setBackupReminderSource({
-        lastBackupAt,
+        lastBackupAt: computeLatestBackupTimestamp(lastLocalRef.current, lastDriveRef.current),
         daysThreshold: 7,
         actionLabel: 'Open Backups',
         onAction: () => {
@@ -68,22 +76,55 @@ function Phase11MaintenanceBridge({ onOpenBackups }: { onOpenBackups: () => void
         },
       });
     };
+    pushCombinedStatusRef.current = pushCombinedStatus;
 
     let active = true;
     void readLastLocalBackupAt(db).then((iso) => {
       if (active) {
-        pushStatus(iso);
+        lastLocalRef.current = iso;
+        pushCombinedStatus();
       }
     });
-    const unsubscribe = subscribeToLocalBackupTimestamp((iso) => {
-      pushStatus(iso);
+    const unsubLocal = subscribeToLocalBackupTimestamp((iso) => {
+      lastLocalRef.current = iso;
+      pushCombinedStatus();
+    });
+    const unsubDrive = subscribeToDriveBackupTimestamp((iso) => {
+      lastDriveRef.current = iso;
+      pushCombinedStatus();
     });
     return () => {
       active = false;
-      unsubscribe();
+      pushCombinedStatusRef.current = () => {};
+      unsubLocal();
+      unsubDrive();
       setBackupReminderSource(null);
     };
   }, [setBackupReminderSource]);
+
+  // Fetch server-only Drive lastBackupAt metadata when online & authenticated (never blocks offline).
+  useEffect(() => {
+    if (!isOnline || authStatus !== 'authenticated') {
+      return undefined;
+    }
+    let active = true;
+    const driveApi = createDriveApiClient();
+    void driveApi
+      .getStatus()
+      .then((status) => {
+        if (!active) {
+          return;
+        }
+        lastDriveRef.current = status.connected ? status.lastBackupAt : null;
+        pushCombinedStatusRef.current();
+      })
+      .catch(() => {
+        // Non-fatal: falls back cleanly to local backup timestamp.
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOnline, authStatus]);
 
   // Throttled >30-day safe child-before-parent auto-purge (local always, cloud when online & auth'd).
   useEffect(() => {

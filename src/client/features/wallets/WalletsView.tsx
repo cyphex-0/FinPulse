@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { computeTuitionBoard } from '../../../shared/accounting/analytics-and-tuition';
 import {
   computeMonthlyCashflowAndSavings,
@@ -29,6 +29,8 @@ import {
 import { MoneyAmount } from '../../components/MoneyAmount';
 import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { useMonth } from '../../month/month-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
+import { PRIVACY_MASK_TEXT } from '../../privacy/privacy-store';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import { useSyncBootstrap } from '../../sync/sync-context';
@@ -70,6 +72,7 @@ const WALLET_TABS: readonly { id: WalletsSubTab; label: string }[] = [
 function WalletRowCard({
   wallet,
   balancePaisa,
+  isMasked,
   canMoveUp,
   canMoveDown,
   isDragging,
@@ -86,6 +89,7 @@ function WalletRowCard({
 }: {
   wallet: Wallet;
   balancePaisa: Paisa;
+  isMasked: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   isDragging: boolean;
@@ -153,7 +157,9 @@ function WalletRowCard({
         <MoneyAmount
           paisa={balancePaisa}
           className={`text-sm font-semibold ${
-            balancePaisa < 0 ? 'text-[var(--status-rose-fg)]' : 'text-[var(--text-primary)]'
+            !isMasked && balancePaisa < 0
+              ? 'text-[var(--status-rose-fg)]'
+              : 'text-[var(--text-primary)]'
           }`}
         />
 
@@ -262,6 +268,9 @@ export function WalletsView({
   const {
     state: { monthKey, monthLabel },
   } = useMonth();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { data: snapshot, isLoaded } = useAccountingSnapshot();
   const bootstrap = useSyncBootstrap();
   const { openNewTransfer, openEditTransfer } = useTransferDrawer();
@@ -429,6 +438,7 @@ export function WalletsView({
               key={wallet.id}
               wallet={wallet}
               balancePaisa={balanceById.get(wallet.id) ?? 0}
+              isMasked={isMasked}
               canMoveUp={idx > 0}
               canMoveDown={idx < items.length - 1}
               isDragging={draggedWalletId === wallet.id}
@@ -481,6 +491,29 @@ export function WalletsView({
 
   const waitingForBootstrap =
     isLoaded && liveWallets.length === 0 && (!bootstrap.completed || bootstrap.isBootstrapping);
+
+  const tabButtonRefs = useRef<Partial<Record<WalletsSubTab, HTMLButtonElement | null>>>({});
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = WALLET_TABS.findIndex((t) => t.id === currentTab);
+    if (idx < 0) return;
+    let nextIdx: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIdx = (idx + 1) % WALLET_TABS.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIdx = (idx - 1 + WALLET_TABS.length) % WALLET_TABS.length;
+    } else if (event.key === 'Home') {
+      nextIdx = 0;
+    } else if (event.key === 'End') {
+      nextIdx = WALLET_TABS.length - 1;
+    }
+    if (nextIdx === null) return;
+    const targetTab = WALLET_TABS[nextIdx];
+    if (targetTab === undefined) return;
+    event.preventDefault();
+    setTab(targetTab.id);
+    tabButtonRefs.current[targetTab.id]?.focus();
+  };
 
   const displayedNetWorth = includeDebts
     ? netWorth.netWorthWithDebtPaisa
@@ -546,6 +579,7 @@ export function WalletsView({
       <div
         role="tablist"
         aria-label="Wallets sections"
+        onKeyDown={handleTabKeyDown}
         className="flex gap-1 overflow-x-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-1"
       >
         {WALLET_TABS.map((tab) => {
@@ -563,8 +597,12 @@ export function WalletsView({
           return (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabButtonRefs.current[tab.id] = el;
+              }}
               type="button"
               role="tab"
+              tabIndex={selected ? 0 : -1}
               aria-selected={selected}
               onClick={() => {
                 setTab(tab.id);
@@ -631,7 +669,7 @@ export function WalletsView({
                 paisa={netWorth.onBudgetTotalPaisa}
                 as="div"
                 className={`mt-2 text-2xl font-semibold tracking-tight ${
-                  netWorth.onBudgetTotalPaisa < 0
+                  !isMasked && netWorth.onBudgetTotalPaisa < 0
                     ? 'text-[var(--status-rose-fg)]'
                     : 'text-[var(--text-primary)]'
                 }`}
@@ -690,7 +728,7 @@ export function WalletsView({
                 paisa={displayedNetWorth}
                 as="div"
                 className={`mt-2 text-2xl font-semibold tracking-tight ${
-                  displayedNetWorth < 0
+                  !isMasked && displayedNetWorth < 0
                     ? 'text-[var(--status-rose-fg)]'
                     : 'text-[var(--text-primary)]'
                 }`}
@@ -796,6 +834,7 @@ export function WalletsView({
                           key={wallet.id}
                           wallet={wallet}
                           balancePaisa={balanceById.get(wallet.id) ?? 0}
+                          isMasked={isMasked}
                           canMoveUp={false}
                           canMoveDown={false}
                           isDragging={false}
@@ -930,7 +969,11 @@ export function WalletsView({
                   <dd className="flex items-center gap-2">
                     <MoneyAmount
                       paisa={tuitionBoard.pendingTotalPaisa}
-                      className="font-semibold text-[var(--status-amber-fg)]"
+                      className={`font-semibold ${
+                        !isMasked && tuitionBoard.pendingTotalPaisa > 0
+                          ? 'text-[var(--status-amber-fg)]'
+                          : 'text-[var(--text-primary)]'
+                      }`}
                     />
                     <button
                       type="button"
@@ -1007,11 +1050,13 @@ export function WalletsView({
                     <MoneyAmount
                       paisa={savingsOverview.netSavingsPaisa}
                       className={`font-semibold ${
-                        savingsOverview.netSavingsPaisa < 0
-                          ? 'text-[var(--status-rose-fg)]'
-                          : savingsOverview.netSavingsPaisa > 0
-                            ? 'text-[var(--status-emerald-fg)]'
-                            : 'text-[var(--text-primary)]'
+                        isMasked
+                          ? 'text-[var(--text-primary)]'
+                          : savingsOverview.netSavingsPaisa < 0
+                            ? 'text-[var(--status-rose-fg)]'
+                            : savingsOverview.netSavingsPaisa > 0
+                              ? 'text-[var(--status-emerald-fg)]'
+                              : 'text-[var(--text-primary)]'
                       }`}
                     />
                   </dd>
@@ -1019,7 +1064,9 @@ export function WalletsView({
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-[var(--text-secondary)]">Emergency Fund Runway</dt>
                   <dd className="font-semibold text-[var(--text-primary)] tabular-nums">
-                    {formatRunwayMonths(savingsOverview.runwayMonths)}
+                    {isMasked
+                      ? PRIVACY_MASK_TEXT
+                      : formatRunwayMonths(savingsOverview.runwayMonths)}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -1035,7 +1082,7 @@ export function WalletsView({
                   <dt className="text-[var(--text-secondary)]">Sinking Funds</dt>
                   <dd className="font-medium text-[var(--text-secondary)] tabular-nums">
                     {String(savingsOverview.goalCount)} active
-                    {savingsOverview.isOverAllocated ? (
+                    {!isMasked && savingsOverview.isOverAllocated ? (
                       <span className="ml-1.5 rounded bg-[var(--status-amber-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--status-amber-fg)]">
                         Over-allocated
                       </span>

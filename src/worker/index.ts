@@ -3,10 +3,14 @@ import type { JWTVerifyGetKey } from 'jose';
 import type { HealthResponse } from '../shared/health';
 import { createRequireAuthMiddleware, type AppEnv } from './auth/middleware';
 import { createAuthRoutes } from './auth/routes';
+import type { DriveFetchFn } from './drive/google-client';
+import { createDriveRoutes } from './drive/routes';
+import { applyAssetSecurityHeaders } from './security-headers';
 import { createSyncRoutes } from './sync/routes';
 
 export interface CreateAppOptions {
   googleJwks?: JWTVerifyGetKey;
+  driveFetch?: DriveFetchFn;
   now?: () => Date;
 }
 
@@ -29,7 +33,8 @@ export function createApp(options?: CreateAppOptions) {
       return c.json(payload);
     })
     .route('/api/auth', createAuthRoutes(options))
-    .route('/api/sync', createSyncRoutes(options));
+    .route('/api/sync', createSyncRoutes(options))
+    .route('/api/drive', createDriveRoutes(options));
 
   app.onError((error, c) => {
     console.error(
@@ -43,11 +48,12 @@ export function createApp(options?: CreateAppOptions) {
     return c.json({ error: 'Internal server error' }, 500);
   });
 
-  app.notFound((c) => {
+  app.notFound(async (c) => {
     if (c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not Found' }, 404);
     }
-    return c.env.ASSETS.fetch(c.req.raw);
+    const assetResponse = await c.env.ASSETS.fetch(c.req.raw);
+    return applyAssetSecurityHeaders(assetResponse);
   });
 
   return app;

@@ -132,7 +132,7 @@ export function BackupPreviewPanel({ preview }: { preview: BackupPreviewSummary 
   );
 }
 
-function FullReplaceConfirmModal({
+export function FullReplaceConfirmModal({
   open,
   preview,
   busy,

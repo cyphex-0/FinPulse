@@ -15,6 +15,7 @@ import { MoneyAmount } from '../../components/MoneyAmount';
 import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { useMonth } from '../../month/month-context';
 import { usePreferences } from '../../preferences/preferences-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import { useQuickAdd } from '../transactions/quick-add-context';
@@ -84,6 +85,9 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
     state: { monthKey, monthLabel },
   } = useMonth();
   const { todayLocalDate, timeZone, formatOptions } = usePreferences();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { data: snapshot, isLoaded } = useAccountingSnapshot();
   const {
     actions: { openNewExpense, openEditTransaction },
@@ -608,7 +612,7 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
                   htmlFor="history-filter-min"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Min Amount (৳)
+                  Min Amount ({formatOptions.symbol ?? '৳'})
                 </label>
                 <input
                   id="history-filter-min"
@@ -623,7 +627,7 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
                     handleMinChange(event.target.value);
                   }}
                   placeholder="0…"
-                  className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)] tabular-nums"
+                  className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)] tabular-nums transition-colors hover:border-[var(--accent)]"
                 />
                 {minError !== null ? (
                   <p
@@ -640,7 +644,7 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
                   htmlFor="history-filter-max"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Max Amount (৳)
+                  Max Amount ({formatOptions.symbol ?? '৳'})
                 </label>
                 <input
                   id="history-filter-max"
@@ -655,7 +659,7 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
                     handleMaxChange(event.target.value);
                   }}
                   placeholder="Any…"
-                  className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)] tabular-nums"
+                  className="h-9 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--surface-canvas)] px-2.5 text-xs text-[var(--text-primary)] tabular-nums transition-colors hover:border-[var(--accent)]"
                 />
                 {maxError !== null ? (
                   <p
@@ -829,24 +833,33 @@ export function HistoryView({ searchFocusSignal = 0 }: { searchFocusSignal?: num
                   {formatDateHeaderLabel(group.date, todayLocalDate)}
                 </h2>
                 <div className="flex flex-wrap items-center gap-3 text-xs">
-                  {group.spentPaisa > 0 ? (
-                    <span className="text-[var(--text-muted)]">
-                      Spent:{' '}
-                      <MoneyAmount
-                        paisa={group.spentPaisa}
-                        className="font-semibold text-[var(--text-primary)]"
-                      />
-                    </span>
-                  ) : null}
-                  {group.incomePaisa > 0 ? (
-                    <span className="text-[var(--text-muted)]">
-                      Income:{' '}
-                      <MoneyAmount
-                        paisa={group.incomePaisa}
-                        className="font-semibold text-[var(--status-emerald-fg)]"
-                      />
-                    </span>
-                  ) : null}
+                  {!isMasked ? (
+                    <>
+                      {group.spentPaisa > 0 ? (
+                        <span className="text-[var(--text-muted)]">
+                          Spent:{' '}
+                          <MoneyAmount
+                            paisa={group.spentPaisa}
+                            className="font-semibold text-[var(--text-primary)]"
+                          />
+                        </span>
+                      ) : null}
+                      {group.incomePaisa > 0 ? (
+                        <span className="text-[var(--text-muted)]">
+                          Income:{' '}
+                          <MoneyAmount
+                            paisa={group.incomePaisa}
+                            className="font-semibold text-[var(--status-emerald-fg)]"
+                          />
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <MoneyAmount
+                      paisa={group.spentPaisa + group.incomePaisa}
+                      className="font-semibold text-[var(--text-muted)]"
+                    />
+                  )}
                 </div>
               </header>
 

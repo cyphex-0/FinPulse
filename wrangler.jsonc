@@ -20,7 +20,13 @@
     "binding": "ASSETS",
   },
   "secrets": {
-    "required": ["ALLOWED_EMAIL", "SESSION_JWT_SECRET", "GOOGLE_CLIENT_ID"],
+    "required": [
+      "ALLOWED_EMAIL",
+      "SESSION_JWT_SECRET",
+      "GOOGLE_CLIENT_ID",
+      "GOOGLE_CLIENT_SECRET",
+      "DRIVE_TOKEN_ENCRYPTION_KEY",
+    ],
   },
   "d1_databases": [
     {

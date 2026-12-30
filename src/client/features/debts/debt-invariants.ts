@@ -1,7 +1,6 @@
 import { computeNetWorth } from '../../../shared/accounting/ledger-and-balances';
 import type { AccountingSnapshot, ContactDebtBalance } from '../../../shared/accounting/types';
 import type { LocalDate } from '../../../shared/calendar';
-import { formatBdt } from '../../../shared/format';
 import { assertSafePaisa, type Paisa } from '../../../shared/money';
 import type { Contact, DebtEntry } from '../../../shared/schema';
 
@@ -116,24 +115,20 @@ export function assertDebtInvariant(
     if (candidate.mode === 'add' && candidate.entry.eventType === 'repayment') {
       if (currentOutstanding <= 0) {
         throw new Error(
-          `${contact.name} is already settled (${formatBdt(0)}). Add new ${contact.direction === 'receivable' ? 'lending' : 'borrowing'} to resume.`,
+          `${contact.name} is already settled. Add new ${contact.direction === 'receivable' ? 'lending' : 'borrowing'} to resume.`,
         );
       }
       throw new Error(
-        `Repayment exceeds the outstanding balance of ${formatBdt(currentOutstanding)} for ${contact.name}. Enter ${formatBdt(currentOutstanding)} or less.`,
+        `Repayment exceeds the outstanding balance for ${contact.name}. Enter an amount at or below the remaining balance.`,
       );
     }
     if (candidate.mode === 'restore' && candidate.entry.eventType === 'repayment') {
       throw new Error(
-        `Cannot restore this repayment because current outstanding balance for ${contact.name} is ${formatBdt(currentOutstanding)}. Another repayment may have been recorded.`,
+        `Cannot restore this repayment because it exceeds the current outstanding balance for ${contact.name}. Another repayment may have been recorded.`,
       );
     }
     if (candidate.mode === 'replace' && candidate.entry.eventType === 'repayment') {
-      const existing = activeBefore.find((e) => e.id === candidate.entry.id);
-      const maxAllowed = currentOutstanding + (existing?.amountPaisa ?? 0);
-      throw new Error(
-        `Repayment exceeds the maximum allowed amount of ${formatBdt(maxAllowed)} for ${contact.name}.`,
-      );
+      throw new Error(`Repayment exceeds the maximum allowed amount for ${contact.name}.`);
     }
     throw new Error(
       `Cannot reduce or delete this entry because recorded repayments for ${contact.name} would exceed the remaining balance. Edit or delete the repayment first.`,

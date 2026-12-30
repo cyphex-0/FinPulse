@@ -6,6 +6,8 @@ import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { useMonth } from '../../month/month-context';
 import { formatMonthLabel } from '../../month/month-state';
 import { usePreferences } from '../../preferences/preferences-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
+import { PRIVACY_MASK_TEXT } from '../../privacy/privacy-store';
 import { computeGoalAlertsViewModel } from './goals-service';
 import { NeutralizationModal } from './NeutralizationModal';
 
@@ -76,6 +78,9 @@ export function GoalAlertCard({ onManageGoals, className = '' }: GoalAlertCardPr
     state: { monthKey, monthLabel },
   } = useMonth();
   const { todayLocalDate } = usePreferences();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { data: snapshot } = useAccountingSnapshot();
   const [modalOpen, setModalOpen] = useState(false);
 
@@ -171,7 +176,11 @@ export function GoalAlertCard({ onManageGoals, className = '' }: GoalAlertCardPr
             <div className="flex min-w-0 items-center gap-2">
               <AlertTriangleIcon className="h-4 w-4 shrink-0" />
               <p className="font-semibold">
-                Early Warning ({String(Math.round(currentLimit.limitUsagePercent ?? 0))}% used)
+                Early Warning (
+                {isMasked
+                  ? PRIVACY_MASK_TEXT
+                  : `${String(Math.round(currentLimit.limitUsagePercent ?? 0))}%`}{' '}
+                used)
               </p>
             </div>
             {currentLimit.safeDailySpendPaisa !== null ? (
@@ -217,14 +226,23 @@ export function GoalAlertCard({ onManageGoals, className = '' }: GoalAlertCardPr
               </span>
               {currentLimit.limitUsagePercent !== null ? (
                 <span className="font-semibold text-[var(--text-secondary)] tabular-nums">
-                  {String(Math.round(currentLimit.limitUsagePercent))}%
+                  {isMasked
+                    ? PRIVACY_MASK_TEXT
+                    : `${String(Math.round(currentLimit.limitUsagePercent))}%`}
                 </span>
               ) : null}
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-panel)]">
+            <div
+              role="progressbar"
+              aria-label="Spending limit usage"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={isMasked ? undefined : Math.round(barPercent)}
+              className="h-2 w-full overflow-hidden rounded-full bg-[var(--surface-panel)]"
+            >
               <div
                 className={`h-full rounded-full transition-[width] duration-200 ${progressColor}`}
-                style={{ width: `${String(barPercent)}%` }}
+                style={{ width: `${String(isMasked ? 0 : barPercent)}%` }}
               />
             </div>
             {currentLimit.carriedOverspendFromPrevPaisa > 0 ? (
@@ -269,13 +287,20 @@ export function GoalAlertCard({ onManageGoals, className = '' }: GoalAlertCardPr
                 / <MoneyAmount paisa={savingsTargetPaisa} />
               </span>
               <span className="font-semibold text-[var(--status-emerald-fg)] tabular-nums">
-                {String(savingsPct)}%
+                {isMasked ? PRIVACY_MASK_TEXT : `${String(savingsPct)}%`}
               </span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-panel)]">
+            <div
+              role="progressbar"
+              aria-label="Savings target progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={isMasked ? undefined : Math.round(savingsPct)}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-panel)]"
+            >
               <div
                 className="h-full rounded-full bg-[var(--status-emerald-fg)] transition-[width] duration-200"
-                style={{ width: `${String(savingsPct)}%` }}
+                style={{ width: `${String(isMasked ? 0 : savingsPct)}%` }}
               />
             </div>
           </div>

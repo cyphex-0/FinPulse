@@ -1,14 +1,12 @@
 import { zValidator } from '@hono/zod-validator';
 import { Hono } from 'hono';
-import { defineMiddleware } from 'hono/handler';
 import {
   syncPullQuerySchema,
   syncPurgeItemsRequestSchema,
   syncPurgeRequestSchema,
   syncPushRequestSchema,
 } from '../../shared/sync';
-import type { AppEnv } from '../auth/middleware';
-import { isAllowedOrigin } from '../auth/security';
+import { requireAllowedOrigin, type AppEnv } from '../auth/middleware';
 import { handleSyncPull } from './pull';
 import { handleSyncPurge, handleSyncPurgeItems } from './purge';
 import { handleSyncPush } from './push';
@@ -16,13 +14,6 @@ import { handleSyncPush } from './push';
 export interface SyncRoutesOptions {
   now?: () => Date;
 }
-
-const requireAllowedOrigin = defineMiddleware<AppEnv>(async (c, next) => {
-  if (!isAllowedOrigin(c.req.raw)) {
-    return c.json({ error: 'Forbidden origin' }, 403);
-  }
-  await next();
-});
 
 function rejectBadRequest(message: string) {
   return (

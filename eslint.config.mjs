@@ -20,6 +20,7 @@ export default defineConfig(
       'test-results/**',
       'drizzle/**',
       'worker-configuration.d.ts',
+      'public/theme-init.js',
       'scripts/generate-icons.mjs',
     ],
   },

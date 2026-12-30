@@ -18,6 +18,7 @@ import {
 import { MoneyAmount } from '../../components/MoneyAmount';
 import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { useMonth } from '../../month/month-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import {
@@ -48,6 +49,9 @@ export function CategoriesView() {
   const {
     state: { monthKey, monthLabel },
   } = useMonth();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { data: snapshot } = useAccountingSnapshot();
 
   const [roleTab, setRoleTab] = useState<CategoryRole>('expense');
@@ -684,16 +688,30 @@ export function CategoriesView() {
                     </td>
                     <td className="px-4 py-2.5 text-right tabular-nums">
                       {row.incomingReallocationsPaisa > 0 ? (
-                        <span className="text-[var(--status-emerald-fg)]">
-                          +<MoneyAmount paisa={row.incomingReallocationsPaisa} />
+                        <span
+                          className={
+                            isMasked
+                              ? 'text-[var(--text-secondary)]'
+                              : 'text-[var(--status-emerald-fg)]'
+                          }
+                        >
+                          {isMasked ? null : '+'}
+                          <MoneyAmount paisa={row.incomingReallocationsPaisa} />
                         </span>
                       ) : null}
                       {row.incomingReallocationsPaisa > 0 && row.outgoingReallocationsPaisa > 0
                         ? ' / '
                         : null}
                       {row.outgoingReallocationsPaisa > 0 ? (
-                        <span className="text-[var(--status-rose-fg)]">
-                          -<MoneyAmount paisa={row.outgoingReallocationsPaisa} />
+                        <span
+                          className={
+                            isMasked
+                              ? 'text-[var(--text-secondary)]'
+                              : 'text-[var(--status-rose-fg)]'
+                          }
+                        >
+                          {isMasked ? null : '-'}
+                          <MoneyAmount paisa={row.outgoingReallocationsPaisa} />
                         </span>
                       ) : null}
                       {row.incomingReallocationsPaisa === 0 && row.outgoingReallocationsPaisa === 0
@@ -709,7 +727,7 @@ export function CategoriesView() {
                     </td>
                     <td
                       className={`px-4 py-2.5 text-right font-medium ${
-                        row.isOverspent
+                        !isMasked && row.isOverspent
                           ? 'text-[var(--status-rose-fg)]'
                           : 'text-[var(--text-secondary)]'
                       }`}

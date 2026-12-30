@@ -11,6 +11,8 @@ import {
 import { ShieldIcon } from '../../components/Icons';
 import { MoneyAmount } from '../../components/MoneyAmount';
 import { formatMonthLabel } from '../../month/month-state';
+import { usePrivacyMask } from '../../privacy/privacy-context';
+import { PRIVACY_MASK_TEXT } from '../../privacy/privacy-store';
 import { formatRunwayMonths } from './savings-service';
 
 export interface EmergencyRunwayCardProps {
@@ -20,6 +22,9 @@ export interface EmergencyRunwayCardProps {
 export const EmergencyRunwayCard = memo(function EmergencyRunwayCard({
   runway,
 }: EmergencyRunwayCardProps) {
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const hasInvestments = runway.totalWealthSavingsPaisa > runway.liquidSavingsBalancePaisa;
   const sampleCount = runway.sampleMonths.length;
   const windowLabel =
@@ -43,8 +48,8 @@ export const EmergencyRunwayCard = memo(function EmergencyRunwayCard({
         </div>
 
         <div>
-          <div className={`${BENTO_METRIC_CARD} text-[var(--text-primary)]`}>
-            {formatRunwayMonths(runway.runwayMonths)}
+          <div className={`${BENTO_METRIC_CARD} text-[var(--text-primary)] tabular-nums`}>
+            {isMasked ? PRIVACY_MASK_TEXT : formatRunwayMonths(runway.runwayMonths)}
           </div>
           <p className={`mt-1 ${BENTO_META}`}>
             Calculated strictly against Liquid Savings (excludes illiquid investments).
@@ -91,7 +96,7 @@ export const EmergencyRunwayCard = memo(function EmergencyRunwayCard({
           </p>
         )}
 
-        {hasInvestments && runway.totalWealthRunwayMonths !== null ? (
+        {!isMasked && hasInvestments && runway.totalWealthRunwayMonths !== null ? (
           <p className="text-[11px]">
             Including Investments (Total Wealth):{' '}
             <span className="font-semibold text-[var(--text-secondary)] tabular-nums">

@@ -17,6 +17,7 @@ export {
   derivePbkdf2KeyBits,
   encryptBackupPayload,
   hexToBytes,
+  toArrayBuffer,
   type BackupErrorCode,
   type EncryptedBackupPayload,
 } from './crypto';

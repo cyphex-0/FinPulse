@@ -10,3 +10,4 @@ export * from './auth';
 export * from './sync';
 export * from './accounting';
 export * from './backup';
+export * from './drive';

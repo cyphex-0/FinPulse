@@ -153,7 +153,7 @@ export const SinkingFundsSection = memo(function SinkingFundsSection({
       </dl>
 
       {/* Non-blocking Amber Over-Allocation Warning */}
-      {sinkingFunds.isOverAllocated ? (
+      {!isMasked && sinkingFunds.isOverAllocated ? (
         <div
           role="status"
           aria-live="polite"

@@ -1,3 +1,19 @@
+import type {
+  GoogleAccountsOAuth2,
+  GoogleCodeClient,
+  GoogleCodeClientConfig,
+  GoogleCodeClientError,
+  GoogleCodeResponse,
+} from './drive-oauth-types';
+
+export type {
+  GoogleAccountsOAuth2,
+  GoogleCodeClient,
+  GoogleCodeClientConfig,
+  GoogleCodeClientError,
+  GoogleCodeResponse,
+};
+
 const GSI_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
 export interface GoogleCredentialResponse {
@@ -29,6 +45,7 @@ declare global {
     google?: {
       accounts?: {
         id?: GoogleAccountsId;
+        oauth2?: GoogleAccountsOAuth2;
       };
     };
   }
@@ -43,18 +60,18 @@ export function getConfiguredGoogleClientId(): string {
 
 let pendingLoad: Promise<GsiLoadStatus> | null = null;
 
-export function loadGoogleIdentityScript(): Promise<GsiLoadStatus> {
+function ensureGsiScriptLoaded(isReady: () => boolean): Promise<GsiLoadStatus> {
   if (getConfiguredGoogleClientId().length === 0) {
     return Promise.resolve('unconfigured');
   }
-  if (window.google?.accounts?.id) {
+  if (isReady()) {
     return Promise.resolve('ready');
   }
   if (!navigator.onLine) {
     return Promise.resolve('offline');
   }
   if (pendingLoad !== null) {
-    return pendingLoad;
+    return pendingLoad.then(() => (isReady() ? 'ready' : 'error'));
   }
 
   pendingLoad = new Promise<GsiLoadStatus>((resolve) => {
@@ -64,7 +81,7 @@ export function loadGoogleIdentityScript(): Promise<GsiLoadStatus> {
         'load',
         () => {
           pendingLoad = null;
-          resolve(window.google?.accounts?.id ? 'ready' : 'error');
+          resolve(isReady() ? 'ready' : 'error');
         },
         { once: true },
       );
@@ -87,7 +104,7 @@ export function loadGoogleIdentityScript(): Promise<GsiLoadStatus> {
       'load',
       () => {
         pendingLoad = null;
-        resolve(window.google?.accounts?.id ? 'ready' : 'error');
+        resolve(isReady() ? 'ready' : 'error');
       },
       { once: true },
     );
@@ -103,4 +120,12 @@ export function loadGoogleIdentityScript(): Promise<GsiLoadStatus> {
   });
 
   return pendingLoad;
+}
+
+export function loadGoogleIdentityScript(): Promise<GsiLoadStatus> {
+  return ensureGsiScriptLoaded(() => Boolean(window.google?.accounts?.id));
+}
+
+export function loadGoogleOAuthScript(): Promise<GsiLoadStatus> {
+  return ensureGsiScriptLoaded(() => Boolean(window.google?.accounts?.oauth2));
 }

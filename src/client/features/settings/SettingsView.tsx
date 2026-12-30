@@ -45,6 +45,7 @@ import { useSync, useSyncBootstrap } from '../../sync/sync-context';
 import { useTheme } from '../../theme/theme-context';
 import { BackupsView } from '../backup/BackupsView';
 import { CategoriesView } from '../categories/CategoriesView';
+import { DriveBackupPanel } from '../drive/DriveBackupPanel';
 import { GoalsView } from '../goals/GoalsView';
 import { updateIncludeDirectRepaymentsInMonthlySavings } from '../income/income-service';
 import { useOnboarding } from '../onboarding/onboarding-context';
@@ -489,7 +490,7 @@ export function SettingsView({
         ) : section === 'trash' ? (
           <TrashView />
         ) : section === 'backups' ? (
-          <BackupsView />
+          <BackupsView driveSlot={<DriveBackupPanel />} />
         ) : (
           <>
             <div className="grid gap-4 lg:grid-cols-2">

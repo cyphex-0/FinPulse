@@ -13,6 +13,8 @@ import {
 import { MoneyAmount } from '../../components/MoneyAmount';
 import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { useMonth } from '../../month/month-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
+import { PRIVACY_MASK_TEXT } from '../../privacy/privacy-store';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import { useIncomeDrawer } from '../income/income-context';
@@ -51,6 +53,9 @@ export function TuitionBoardView({
   const {
     state: { monthKey, monthLabel },
   } = useMonth();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { data: snapshot, isLoaded } = useAccountingSnapshot();
   const {
     actions: { openMarkTuitionPaid },
@@ -145,7 +150,7 @@ export function TuitionBoardView({
               paisa={board.pendingTotalPaisa}
               as="div"
               className={`mt-1 text-xl font-semibold tracking-tight ${
-                board.pendingTotalPaisa > 0
+                !isMasked && board.pendingTotalPaisa > 0
                   ? 'text-[var(--status-amber-fg)]'
                   : 'text-[var(--text-primary)]'
               }`}
@@ -156,7 +161,7 @@ export function TuitionBoardView({
         <div className="mt-4">
           <div
             role="progressbar"
-            aria-valuenow={progressPercent}
+            aria-valuenow={isMasked ? undefined : progressPercent}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-label="Tuition received progress"
@@ -164,7 +169,7 @@ export function TuitionBoardView({
           >
             <div
               className="h-full rounded-full bg-[var(--status-emerald-fg)] transition-[width] duration-200"
-              style={{ width: `${String(progressPercent)}%` }}
+              style={{ width: `${String(isMasked ? 0 : progressPercent)}%` }}
             />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)] tabular-nums">
@@ -172,7 +177,7 @@ export function TuitionBoardView({
             <span>{board.partialCount} Partial</span>
             <span>{board.unpaidCount} Unpaid</span>
             <span className="ml-auto font-medium text-[var(--text-secondary)]">
-              {progressPercent}% collected
+              {isMasked ? PRIVACY_MASK_TEXT : `${String(progressPercent)}%`} collected
             </span>
           </div>
         </div>

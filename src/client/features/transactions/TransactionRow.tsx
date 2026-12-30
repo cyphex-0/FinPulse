@@ -23,7 +23,11 @@ export interface TransactionRowProps {
   showDate?: boolean;
 }
 
-function getAmountClass(kind: IndexedTransaction['transaction']['kind'], amountPaisa: number) {
+function getAmountClass(
+  kind: IndexedTransaction['transaction']['kind'],
+  amountPaisa: number,
+  isMasked: boolean,
+) {
   if (kind === 'income') {
     return 'text-[var(--status-emerald-fg)]';
   }
@@ -31,6 +35,9 @@ function getAmountClass(kind: IndexedTransaction['transaction']['kind'], amountP
     return 'text-[var(--text-primary)]';
   }
   if (kind === 'balance_adjustment') {
+    if (isMasked) {
+      return 'text-[var(--text-primary)]';
+    }
     return amountPaisa >= 0 ? 'text-[var(--status-emerald-fg)]' : 'text-[var(--status-rose-fg)]';
   }
   return 'text-[var(--text-secondary)]';
@@ -278,7 +285,7 @@ export function TransactionRow({
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <div className="text-right">
             <span
-              className={`text-sm font-semibold tabular-nums ${getAmountClass(tx.kind, tx.totalAmountPaisa)}`}
+              className={`text-sm font-semibold tabular-nums ${getAmountClass(tx.kind, tx.totalAmountPaisa, isMasked)}`}
             >
               {isMasked ? null : getAmountPrefix(tx.kind, tx.totalAmountPaisa)}
               <MoneyAmount paisa={tx.totalAmountPaisa} />

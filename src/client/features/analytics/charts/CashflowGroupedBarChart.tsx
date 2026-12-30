@@ -42,7 +42,7 @@ export function CashflowGroupedBarChart({
   const reducedMotion = usePrefersReducedMotion();
 
   const hasData = bars.some((b) => b.amountPaisa !== 0);
-  const hasNegative = bars.some((b) => b.amountPaisa < 0);
+  const hasNegative = !isMasked && bars.some((b) => b.amountPaisa < 0);
 
   const dataLabels = useMemo(
     () => bars.map((b) => resolveDataLabelText(b.amountPaisa, isMasked, formatOptions)),
@@ -55,10 +55,13 @@ export function CashflowGroupedBarChart({
       datasets: [
         {
           label: 'Amount',
-          data: bars.map((b) => paisaToChartTaka(b.amountPaisa)),
+          data: bars.map((b) =>
+            paisaToChartTaka(isMasked ? Math.abs(b.amountPaisa) : b.amountPaisa),
+          ),
           backgroundColor: bars.map((b) => {
             if (b.metric === 'income') return theme.emerald;
             if (b.metric === 'expense') return theme.rose;
+            if (isMasked) return theme.blue;
             return b.amountPaisa >= 0 ? theme.blue : theme.amber;
           }),
           borderRadius: 6,
@@ -66,7 +69,7 @@ export function CashflowGroupedBarChart({
         },
       ],
     }),
-    [bars, theme],
+    [bars, theme, isMasked],
   );
 
   const options = useMemo<ChartOptions<'bar'>>(

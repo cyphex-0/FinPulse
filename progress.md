@@ -995,3 +995,87 @@ Defined in **`src/client/components/bento-tokens.ts`**:
 - **Client bundle size:** `dist/client/assets/index-*.js` is `1,188.52 kB` (`295.54 kB` gzip) with Chart.js staying cleanly off the critical path.
 - **Offline permanent delete caveat:** `pendingCloudPurgeIds` retains minimal tombstones for deleted `syncSeq > 0` / dirty rows so reconnect flushes push tombstones before calling `/api/sync/purge-items`. While local `dirty:*` clears on local hard delete, an in-flight pull started right before permanent delete could briefly restore the row locally before D1 purges it.
 - **Passphrase whitespace:** Passphrases are never silently trimmed on encrypt or decrypt; leading/trailing spaces are significant.
+
+
+
+---
+
+## Phase 12: Layer 2 Google Drive Snapshot Backup & Security/Privacy Audit Pass
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA/OAuth verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **Approach:** Reused Phase 11's backup envelope, `PBKDF2 + AES-256-GCM` encryption, SHA-256 verification, and Merge/Replace importer verbatim; added fail-closed server-side Google Drive endpoints under `/api/drive/*` behind Phase 2's `finpulse_session` middleware; wired Google Identity Services `initCodeClient` (`ux_mode: 'popup'` + same-origin redirect fallback); completed a full static Security, Privacy Mask, HTTP Header/CSP & Public-Repo Hygiene audit plus parallel two-axis `code-review` (**Standards** + `web-design-guidelines` + Fowler 12-smell baseline, and **Spec**) pinned to `6eeaa14`. Zero browser launches; zero schema migrations; zero new npm dependencies.
+
+### 1. Summary of Everything Implemented
+
+- **Server Drive Endpoints (`src/worker/drive/*`, `src/worker/security-headers.ts`, `src/worker/index.ts`):**
+  - All 8 `/api/drive/*` endpoints sit strictly behind Phase 2's default-deny `finpulse_session` cookie middleware (returning `401` unauthenticated) and share `requireAllowedOrigin` (hoisted to `src/worker/auth/middleware.ts`) on all mutating routes (`403` cross-origin):
+    - `GET /api/drive/status` — public metadata only (`configured`, `connected`, `folderName`, `lastBackupAt`, `lastBackupFileId`, `lastBackupChecksum`, `scope`); never returns ciphertext, IV, or refresh tokens.
+    - `POST /api/drive/oauth/start` — mints HMAC-SHA256-signed CSRF `state` and sets `HttpOnly; SameSite=Lax` cookie (`finpulse_drive_oauth_state`, 10m TTL, path `/api/drive/oauth/callback`).
+    - `POST /api/drive/oauth/exchange` — exchanges popup auth code (`redirect_uri: 'postmessage'`) for non-sensitive `drive.file` scope, encrypts the returned refresh token at rest in D1 `drive_credentials` via `AES-256-GCM` with random 12-byte IV & AAD (`keyVersion`, `scope`) using Worker secret `DRIVE_TOKEN_ENCRYPTION_KEY`, returns `409 missing_refresh_token` if Google omits it.
+    - `GET /api/drive/oauth/callback` — same-origin redirect fallback (`${origin}/api/drive/oauth/callback`), clears `finpulse_drive_oauth_state` with `Cache-Control: no-store` on **every** exit path (success, invalid/expired state, `access_denied`, missing refresh token, exchange/storage error), mapping omitted `refresh_token` cleanly to `/settings?section=backups&drive=error&code=missing_refresh_token`.
+    - `GET /api/drive/snapshots` — **read-only** discovery of existing visible `FinPulse Backups` folder when `drive_folder_id` is `null` in D1 (caches if found; returns `{ snapshots: [], folderId: null }` if absent; never creates a folder on read).
+    - `POST /api/drive/snapshots` — bounds streamed outer JSON wrapper (`DRIVE_MAX_SNAPSHOT_BYTES * 2 + 64 KiB`) via `readBoundedUtf8Stream` (preventing false `413`s from escaped quotes and guarding chunked bodies), enforces exact UTF-8 byte length (`15 MiB` via `TextEncoder.encode(...).byteLength` for 3-byte Bengali characters), validates Phase 11 envelope header metadata, finds-or-creates visible `FinPulse Backups` folder, uploads multipart JSON (retrying once if cached folder vanished), and updates server-only `lastBackupAt` / `lastBackupChecksum` metadata.
+    - `GET /api/drive/snapshots/:fileId` — read-only folder lookup fallback when `drive_folder_id` is `null`, verifies snapshot belongs to `FinPulse Backups` (`404` otherwise), streams response body directly with `15 MiB` cap and strict API security headers.
+    - `DELETE /api/drive` — best-effort upstream Google token revocation + deletes D1 `drive_credentials` row cleanly without touching Phase 2's login session cookie or offline workspace access.
+  - Revoked/corrupted refresh tokens (`invalid_grant` or decrypt failure) delete the stale `drive_credentials` row and return `409 drive_token_revoked` so the client prompts clean reconnection.
+  - `drive_credentials` remains strictly excluded from `SYNCED_TABLES`, `SYNC_ENTITY_ORDER`, `/api/sync/pull`, Phase 11 JSON backups, and CSV exports.
+  - Shared `toArrayBuffer` exported from `src/shared/backup/crypto.ts`; `src/worker/drive/crypto.ts` reuses Phase 11 Web Crypto base64/hex/constant-time helpers; `credentials-store.ts` performs atomic single-query `INSERT ... ON CONFLICT(id) DO UPDATE ... RETURNING *`.
+
+- **Worker Secret-Variable Placeholder Names (`wrangler.jsonc` `secrets.required` + `npm run cf-typegen`):**
+  - Existing: `ALLOWED_EMAIL`, `SESSION_JWT_SECRET`, `GOOGLE_CLIENT_ID`
+  - Added for Phase 12: `GOOGLE_CLIENT_SECRET`, `DRIVE_TOKEN_ENCRYPTION_KEY` (32-byte base64 or 64-char hex)
+  - Client build-time public ID: `VITE_GOOGLE_CLIENT_ID` (public OAuth Client ID only; zero secret values on disk or in repo)
+  - Zero `.dev.vars` file left on disk (`DEV_VARS_EXISTS=False`).
+
+- **Client OAuth Flow, UI Slot & Reminder Integration (`src/client/auth/`, `src/client/features/drive/`, `src/client/App.tsx`):**
+  - Pure DOM-free GIS OAuth types placed in `src/client/auth/drive-oauth-types.ts` (duplicate `src/client/features/drive/drive-oauth-types.ts` removed).
+  - `launchDrivePopupAuth` uses Google Identity Services `initCodeClient` with `ux_mode: 'popup'`, `scope: 'https://www.googleapis.com/auth/drive.file'`, `include_granted_scopes: false`, and omits `prompt: 'consent'` unless `missing_refresh_token` requires reconnect consent (preserving 100-live-token headroom). Handles `popup_failed_to_open` → explicit **“Continue with Redirect”** button (no auto-redirect losing user gesture) and `popup_closed` → cancelled state.
+  - `drive-api-client.ts` consolidated around `fetchValidatedJson` and streams downloads via `readBoundedUtf8Stream` (aborting immediately above `15 MiB` UTF-8 bytes).
+  - `DriveBackupPanel.tsx` mounted in `SettingsView.tsx` via `driveSlot` (`data-slot="phase-12-drive-backup"`): 1-tap **“Backup to Drive Now”** (optional zero-knowledge passphrase), Snapshot Browser (timestamps, sizes, `Encrypted` / `Plain JSON` badge), 1-tap **Restore** reusing Phase 11's `inspectBackupFile`, `BackupPreviewPanel`, `importBackupMerge`, `importBackupFullReplace`, and `FullReplaceConfirmModal` verbatim. Preserves `needs_reconnect` + consent prompt after `?drive=error&code=missing_refresh_token` even if a prior D1 credential row exists, guards stale async loads, omits internal env var names from user-facing copy, and satisfies `web-design-guidelines` (semantic `<section>`, inline field errors with `aria-invalid`/`aria-describedby`, `motion-reduce:animate-none`, `translate="no"` + `min-w-0` + `truncate` on filenames, non-conflicting `aria-live`).
+  - `Phase11MaintenanceBridge` in `src/client/App.tsx` combines `max(lastLocalBackupAt, lastDriveBackupAt)` via `computeLatestBackupTimestamp` into Phase 8's `setBackupReminderSource` (deduplicated through `pushCombinedStatusRef`).
+
+- **Strict CSP, External Theme Script & Security Headers (`public/_headers`, `public/theme-init.js`, `index.html`, `src/worker/security-headers.ts`):**
+  - Moved pre-paint theme script from inline `index.html` into `public/theme-init.js` (non-immutable: `Cache-Control: public, max-age=0, must-revalidate`, precached by `sw.js`, ignored by ESLint).
+  - Strict CSP applied identically to `public/_headers` and `app.notFound` SPA HTML fallback (`applyAssetSecurityHeaders`): `script-src 'self' https://accounts.google.com/gsi/client` (zero `'unsafe-inline'`), `form-action 'self' https://accounts.google.com` (supports redirect fallback), `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+  - API responses & streamed Drive downloads emit `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, and common security headers.
+  - **`Cross-Origin-Opener-Policy: same-origin` is explicitly omitted** on active headers so GIS popup `postMessage` works reliably.
+
+### 2. Security, Privacy Mask & Public-Repo Hygiene Audit Verdict & Fixes Applied
+
+| Audit Area | Verdict | Findings & Fixes Applied |
+| :--- | :--- | :--- |
+| Unsafe JS / DOM sinks (`eval`, `new Function`, `dangerouslySetInnerHTML`, `innerHTML`, `outerHTML`, `document.write`) | **PASS** | Zero hits across `src/`, `public/`, `scripts/`, `index.html`, `wrangler.jsonc`. |
+| `localStorage` / `sessionStorage` & secret storage | **PASS** | `localStorage` holds only `finpulse:theme`, `finpulse:privacy-mask`, `finpulse:sidebar-collapsed`; `sessionStorage` holds preload-guard cooldown only. Zero OAuth/refresh/JWT tokens in browser storage. |
+| Secrets, emails & git history (`git log -p --all`) | **PASS** | Zero real secrets, API keys, private keys, or personal emails in source, configs, `dist/`, or git history (test fixtures use `.invalid` / `.test` / `test-client-id.apps.googleusercontent.com` only). Internal env var names removed from `DriveBackupPanel` UI copy. |
+| `Math.random` & logging hygiene | **PASS** | `Math.random` exists only in Phase 4 backoff jitter (`src/client/sync/coordinator.ts:139`). Worker `console.error` emits structured JSON tags with zero tokens/emails/secrets. |
+| HTTP headers, CSP & COOP | **PASS** | Identical strict CSP on `public/_headers` and `app.notFound` SPA fallback; `form-action 'self' https://accounts.google.com`; non-immutable `/theme-init.js`; zero active `COOP: same-origin`. |
+| **Privacy Mask full-app audit** | **PASS (fixed)** | Closed all discovered sign, percentage, bar-width, runway, and existence leaks while `isMasked === true`: `GoalAlertCard` (bar widths, `%`, `Early Warning`, plus `role="progressbar"` + `aria-*`), `TuitionBoardView` (`progressPercent`, `aria-valuenow`, bar width, `pendingTotalPaisa` amber tone), `WalletsView` (`balancePaisa`, `onBudgetTotalPaisa`, `displayedNetWorth`, `netSavingsPaisa`, `runwayMonths`, `isOverAllocated` badge, `pendingTotalPaisa` tone, plus `ArrowLeft`/`ArrowRight`/`Home`/`End` roving tabindex on `WALLET_TABS`), `TransactionRow` (`balance_adjustment` emerald/rose tone), `ReviewRitualWizard` (`wb.balancePaisa` rose tone, `formatLocalDateDisplay`, inactive tab `hover:`), `CashflowGroupedBarChart` (`hasNegative = false`, neutral Net Savings color, `Math.abs` bar geometry when masked), `HistoryView` (dynamic currency symbol on Min/Max labels, neutral combined total in masked date headers, input `hover:` border), `CategoriesView` (masked reallocation `+`/`-` prefixes, emerald/rose tones, `row.isOverspent` tone), `EmergencyRunwayCard` (masked runway months & hidden `hasInvestments` footnote), `SinkingFundsSection` & `SinkingFundDrawer` (hidden amber `"Over-allocated by ****"` banner), and `debt-invariants.ts` (removed raw `formatBdt(...)` from thrown error messages). |
+
+### 3. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client` (incl. `tests/ui`), `sw`, `worker`, and `node` (DOM-free) all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm test` | PASS | **62/62 test files, 255/255 tests** (`unit` + `ui` + `worker` in `workerd`; `tests/worker/drive.test.ts`: 9/9, `tests/unit/drive-client.test.ts`: 7/7, `tests/ui/phase12-privacy-mask.test.tsx`: 5/5) |
+| `npx hono routes src/worker/index.ts` | PASS | **17 routes** registered (health + 4 auth + 4 sync + 8 `/api/drive/*`) |
+| `npm run build` | PASS | Worker `555.46 kB` (`126.42 kB` gzip); client main `1,222.61 kB` (`304.56 kB` gzip); `AnalyticsView` `36.42 kB` (`9.17 kB` gzip); `AnalyticsChartsSection` `233.60 kB` (`77.31 kB` gzip); SW precache `17 entries (1522.96 KiB)` incl. `theme-init.js` |
+| `npx wrangler deploy --dry-run` | PASS | `542.45 KiB` / `122.83 KiB` gzip upload; 18 asset files; `DEV_VARS_EXISTS=False` |
+| `dist/` & static security audit | PASS | `dist/client/theme-init.js` & `_headers` present; `theme-init.js` precached in `sw.js`; zero Chart.js in main chunk; zero browser-lib leaks in Worker; zero secrets/emails/env-var UI leaks in `dist/`; zero active `COOP: same-origin` |
+| `code-review` + `web-design-guidelines` | PASS | Parallel two-axis review pinned to `6eeaa14`; all actionable Standards, Spec, UI/a11y, and Privacy Mask findings fixed and tested |
+
+### 4. Known Caveats & Exact Pre-Production Checklist for Phase 13
+
+- **Known caveats:**
+  - `listSnapshotsInFolder` queries `pageSize: '50'` without `nextPageToken` pagination (acceptable for personal weekly snapshots; revisit if >50 snapshots accumulate in `FinPulse Backups`).
+  - If the Phase 2 `finpulse_session` cookie expires mid-redirect during `GET /api/drive/oauth/callback`, fail-closed auth middleware returns JSON `401` and `finpulse_drive_oauth_state` naturally expires after its 10-minute TTL.
+  - Client main bundle is `1,222.61 kB` (`304.56 kB` gzip) with Chart.js staying cleanly off the critical path.
+  - Drive snapshot auto-deletion / retention pruning is intentionally not implemented (users manage old files inside their visible `FinPulse Backups` folder in Google Drive).
+- **Phase 13 Pre-Production Checklist:**
+  1. Provision production D1 database and apply Drizzle migrations (`0000_*.sql`, etc.) via CI/CD or Wrangler.
+  2. Configure production Worker secrets via `wrangler secret put` (never commit values): `ALLOWED_EMAIL`, `SESSION_JWT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `DRIVE_TOKEN_ENCRYPTION_KEY` (32 random bytes base64 or 64-char hex).
+  3. Set build-time public env var `VITE_GOOGLE_CLIENT_ID` in CI/CD / deploy pipeline.
+  4. In Google Cloud Console → OAuth 2.0 Client ID: register production origin in **Authorized JavaScript origins** (for GIS popup) **and** `https://<prod-domain>/api/drive/oauth/callback` in **Authorized redirect URIs** (for popup-blocked redirect fallback), verify `drive.file` non-sensitive scope, and keep OAuth consent screen publishing status / 100-live-token headroom documented.
+  5. Ship Phase 13 Playwright E2E suite (incl. CSP violation assertion, popup/redirect mocked flows, Privacy Mask assertions), GitHub CI/CD pipeline, and live production cutover smoke test.

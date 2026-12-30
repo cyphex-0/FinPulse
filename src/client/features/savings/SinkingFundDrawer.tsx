@@ -81,7 +81,7 @@ export function SinkingFundAllocationPreview({
         </div>
       </div>
 
-      {!isArchivedEdit && projected.isOverAllocated ? (
+      {!isMasked && !isArchivedEdit && projected.isOverAllocated ? (
         <div
           role="status"
           aria-live="polite"

@@ -49,7 +49,7 @@ const BASE64_CHUNK_SIZE = 0x8000;
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const HEX_RE = /^[0-9a-fA-F]*$/;
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+export function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy.buffer;

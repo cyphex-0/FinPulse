@@ -3,12 +3,14 @@ import type { MonthKey } from '../../../shared/calendar';
 import type { AccountingSnapshot } from '../../../shared/accounting/types';
 import { AmountInput } from '../../components/AmountInput';
 import { formatPaisaForInput, parseAmountInputText } from '../../components/amount-utils';
+import { formatLocalDateDisplay } from '../../components/date-format';
 import { DrawerFrame } from '../../components/DrawerFrame';
 import { CheckCircleIcon, ChevronLeftIcon, ChevronRightIcon } from '../../components/Icons';
 import { MoneyAmount } from '../../components/MoneyAmount';
 import { useAccountingSnapshot } from '../../hooks/useFinPulseData';
 import { formatMonthLabel } from '../../month/month-state';
 import { usePreferences } from '../../preferences/preferences-context';
+import { usePrivacyMask } from '../../privacy/privacy-context';
 import { getAppDb } from '../../storage/local-state';
 import { getDefaultSyncOutbox } from '../../sync/outbox';
 import { NeutralizationChoiceForm } from '../goals/NeutralizationModal';
@@ -77,6 +79,9 @@ function ReviewRitualWizardBody({
   onClose: () => void;
 }) {
   const { todayLocalDate } = usePreferences();
+  const {
+    state: { isMasked },
+  } = usePrivacyMask();
   const { showUndoToast } = useUndoToast();
   const { openNewTransfer } = useTransferDrawer();
   const {
@@ -259,7 +264,7 @@ function ReviewRitualWizardBody({
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]'
                     : completed
                       ? 'border-[var(--status-emerald-border)] bg-[var(--status-emerald-bg)] text-[var(--status-emerald-fg)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-muted)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-panel)] text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 {String(n)}. {STEP_LABELS[n]}
@@ -297,7 +302,7 @@ function ReviewRitualWizardBody({
                   </span>
                   <MoneyAmount
                     paisa={wb.balancePaisa}
-                    className={`shrink-0 font-semibold ${wb.balancePaisa < 0 ? 'text-[var(--status-rose-fg)]' : 'text-[var(--text-primary)]'}`}
+                    className={`shrink-0 font-semibold ${!isMasked && wb.balancePaisa < 0 ? 'text-[var(--status-rose-fg)]' : 'text-[var(--text-primary)]'}`}
                   />
                 </li>
               ))}
@@ -508,7 +513,7 @@ function ReviewRitualWizardBody({
                         {bill.title}
                       </p>
                       <p className="text-xs text-[var(--text-muted)] tabular-nums">
-                        Scheduled {bill.scheduledDate}
+                        Scheduled {formatLocalDateDisplay(bill.scheduledDate)}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
@@ -586,7 +591,7 @@ function ReviewRitualWizardBody({
                         {student.name}
                       </p>
                       <p className="text-xs text-[var(--text-muted)]">
-                        {student.status} · Expected {student.expectedDate}
+                        {student.status} · Expected {formatLocalDateDisplay(student.expectedDate)}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
