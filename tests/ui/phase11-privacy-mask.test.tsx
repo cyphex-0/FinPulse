@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { BackupPreviewSummary } from '../../src/shared/backup';
+import { formatLocalDateDisplay } from '../../src/client/components/date-format';
 import { BackupPreviewPanel } from '../../src/client/features/backup/BackupsView';
 import { DriveBackupSlot } from '../../src/client/features/backup/DriveBackupSlot';
 import { PinLockOverlayView } from '../../src/client/features/security/PinLockOverlay';
@@ -76,8 +77,9 @@ describe('Phase 11 SSR privacy & isolation audit (Seam 5)', () => {
     const html = renderToStaticMarkup(<BackupPreviewPanel preview={preview} />);
     expect(html).toContain('SHA-256 Integrity Verified');
     expect(html).toContain('Encrypted (AES-256-GCM)');
-    expect(html).toContain('Dec 2026');
-    expect(html).toContain('–');
+    expect(html).toContain(
+      `${formatLocalDateDisplay('2026-12-01')} – ${formatLocalDateDisplay('2026-12-30')}`,
+    );
     expect(html).not.toContain('৳');
   });
 
