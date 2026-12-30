@@ -13,6 +13,9 @@ updates:
       # typescript-eslint@8.79 caps TypeScript peer support at <6.1.0.
       - dependency-name: typescript
         versions: ['>=7.0.0']
+      # Keep @types/node aligned with Node 24 (engines.node >=24.0.0, CI node-version: '24').
+      - dependency-name: '@types/node'
+        versions: ['>=26.0.0']
 
   - package-ecosystem: github-actions
     directory: /
