@@ -313,14 +313,42 @@ describe('D1 Drizzle schema & migrations (workerd)', () => {
     expect(delta.map((t) => t.id)).toEqual(['tx-rec-1']);
   });
 
-  it('uses the composite (sync_seq, id) index for incremental pull queries', async () => {
-    const plan = await env.DB.prepare(
-      'EXPLAIN QUERY PLAN SELECT id FROM transactions WHERE sync_seq > ?1 AND sync_seq <= ?2 ORDER BY sync_seq, id',
-    )
-      .bind(0, 100)
-      .all<{ detail: string }>();
+  it('uses the composite (sync_seq, id) index for incremental pull queries across all 14 synced tables', async () => {
+    const syncedSqlTables = [
+      'app_preferences',
+      'categories',
+      'wallets',
+      'contacts',
+      'tuition_students',
+      'savings_goals',
+      'monthly_goals',
+      'recurring_rules',
+      'transactions',
+      'transaction_splits',
+      'quick_templates',
+      'recurring_occurrences',
+      'debt_entries',
+      'category_reallocations',
+    ];
 
-    const details = plan.results.map((r) => r.detail).join(' | ');
-    expect(details).toContain('idx_transactions_sync_seq_id');
+    for (const table of syncedSqlTables) {
+      const firstPage = await env.DB.prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM ${table} WHERE sync_seq > ?1 AND sync_seq <= ?2 ORDER BY sync_seq ASC, id ASC LIMIT ?3`,
+      )
+        .bind(0, 100, 50)
+        .all<{ detail: string }>();
+      const firstDetails = firstPage.results.map((r) => r.detail).join(' | ');
+      expect(firstDetails, `${table} first-page pull`).toContain(`idx_${table}_sync_seq_id`);
+      expect(firstDetails, `${table} first-page no scan`).not.toContain(`SCAN ${table}`);
+
+      const contPage = await env.DB.prepare(
+        `EXPLAIN QUERY PLAN SELECT id FROM ${table} WHERE (sync_seq, id) > (?1, ?2) AND sync_seq <= ?3 ORDER BY sync_seq ASC, id ASC LIMIT ?4`,
+      )
+        .bind(1, 'id-10', 100, 50)
+        .all<{ detail: string }>();
+      const contDetails = contPage.results.map((r) => r.detail).join(' | ');
+      expect(contDetails, `${table} continuation pull`).toContain(`idx_${table}_sync_seq_id`);
+      expect(contDetails, `${table} continuation no scan`).not.toContain(`SCAN ${table}`);
+    }
   });
 });

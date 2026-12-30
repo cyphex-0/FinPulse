@@ -22,9 +22,11 @@
   "include": [
     "vite.config.ts",
     "vitest.config.ts",
+    "vitest.bench.config.ts",
     "drizzle.config.ts",
     "scripts/**/*.ts",
     "tests/unit/**/*.ts",
+    "tests/bench/**/*.ts",
     "src/shared/**/*.ts",
     "worker-configuration.d.ts"
   ]

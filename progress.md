@@ -1079,3 +1079,85 @@ Defined in **`src/client/components/bento-tokens.ts`**:
   3. Set build-time public env var `VITE_GOOGLE_CLIENT_ID` in CI/CD / deploy pipeline.
   4. In Google Cloud Console → OAuth 2.0 Client ID: register production origin in **Authorized JavaScript origins** (for GIS popup) **and** `https://<prod-domain>/api/drive/oauth/callback` in **Authorized redirect URIs** (for popup-blocked redirect fallback), verify `drive.file` non-sensitive scope, and keep OAuth consent screen publishing status / 100-live-token headroom documented.
   5. Ship Phase 13 Playwright E2E suite (incl. CSP violation assertion, popup/redirect mocked flows, Privacy Mask assertions), GitHub CI/CD pipeline, and live production cutover smoke test.
+
+
+---
+
+## Phase 13: End-to-End Verification, Full GitHub CI/CD, Performance Audit & Operations Runbook
+
+- **Status:** Automated & CLI Scope Completed (all CLI verification checks passing; live GitHub CI/CD, Cloudflare production deploy, Google OAuth setup, PWA install/auto-update, Lighthouse, and 3-Layer DR drills **pending user execution** — zero browsers launched locally)
+- **Completion Date:** 2026-12-30
+- **Review Workflow:** Parallel two-axis `code-review` (**Standards** + Fowler 12-smell baseline, and **Spec** against `implementation_plan.md` §1.2, §1.4, Phase 13, §4 & `finpulse-prd-v1-1.md` §5, §7) pinned to commit `aa6fc13`. All actionable HIGH/MEDIUM/LOW findings fixed and locked down with unit contract tests before final verification.
+
+### 1. Artifacts Created / Updated
+
+| Path | Responsibility |
+| :--- | :--- |
+| `tsconfig.e2e.json`, `tsconfig.json`, `tsconfig.node.json`, `eslint.config.mjs`, `package.json`, `vitest.config.ts`, `vitest.bench.config.ts` | Isolated strict TypeScript project for Playwright E2E (`tsc -p tsconfig.e2e.json --noEmit` wired into `npm run typecheck`), Node-only globals on `playwright.config.ts`, isolated Vitest v5 Tinybench config (`npm run bench:perf`), release script aliases (`audit:release`, `smoke:prod`, `test:e2e`). Zero ESLint/TS/Zod/auth rule relaxations. |
+| `playwright.config.ts` | Desktop (`1440×900`) & Mobile (`390×844`) Chromium config using `node tests/e2e/support/static-server.ts`, `PLAYWRIGHT_HTML_OPEN=never` style reporter (`open: 'never'`), `Asia/Dhaka` timezone. Executed strictly in GitHub Actions Ubuntu runners (never locally). |
+| `tests/e2e/support/{static-server,mock-api,mock-gsi,fixtures,seed-builders}.ts` | Erasable-TS `node:http` server parsing `dist/client/_headers` verbatim (real CSP, `Cache-Control`, 404 on `/api/*` & missing `/assets/*`, path-traversal safe); stateful `MockFinPulseApi` matching real `src/shared/` Zod schemas (exact page-boundary pagination, idempotent `cmp === 0` syncSeq preservation, `extractEnvelopeHeaderSummary` Drive `schemaVersion`, unique natural-key conflicts); deterministic GIS mock strictly scoped to `https://accounts.google.com/gsi/**` and `<origin>/api/**` (never intercepts static assets or `/sw.js`); persistent Node-side CSP & `pageerror` listeners via `exposeFunction`. |
+| `tests/e2e/{journeys-core,journey4-and-recurring,journey6-and-offline-pwa,analytics-privacy-trash,security-backup-export,responsive-and-theme}.spec.ts` | Authored-as-code E2E specs covering Journeys 1–6 (incl. `৳0` Income/Savings checks, Jan Red Alert `Overspent by ৳100` → Feb Neutralization, exact page-boundary cloud recovery), Split Transactions, dual-device offline `Auto-Deduct` dedup (waits for Device B push before asserting count `1`), offline SW reload (`/` + lazy `/analytics`), `vite:preloadError` guard (offline suppress + online single-reload cooldown), Donut parent→sub drill-down & rows, Trash restore, Privacy Mask (DOM + Chart.js canvas `aria-label` + reload), keyboard shortcuts (`N`/`I`/`T`/`/`/`P`/`Esc` + locked PIN block), PIN Lock & forgotten-PIN online recovery preserving unsynced data, Backup plain/encrypted JSON export, LWW Merge, 2-step `REPLACE` Full Replace, CSV UTF-8 BOM + Bengali + text-only formula neutralization + unprefixed negative `-75`, Drive mocked popup/upload/list/refresh, and `390×844` / `1440×900` Light/Dark overflow sweep. |
+| `.github/workflows/ci.yml` | Public-repo least-privilege CI (`permissions: contents: read`, `node-version: '24'`, PR concurrency cancel): `verify` (`npm ci`, `cf-typegen`, `lint`, `format:check`, `typecheck` incl. E2E, `db:pragmas:check`, `npm test`, `bench:perf`, `build`, `audit:release`, `wrangler deploy --dry-run`) → `e2e` (builds with non-secret dummy `VITE_GOOGLE_CLIENT_ID`, installs Chromium in CI only, uploads failure artifacts 7d). |
+| `.github/workflows/codeql.yml` | Least-privilege SAST (`javascript-typescript`, `build-mode: none`, PR/main + weekly cron, concurrency cancel on PR). |
+| `.github/dependabot.yml` | Weekly `npm` (ignoring `@cloudflare/vite-plugin >=2.0.0` and `typescript >=7.0.0` per repo caveats) and `github-actions` updates. |
+| `.github/workflows/deploy.yml` | Gated production deploy (`workflow_dispatch` or `push: [main]` when `vars.CLOUDFLARE_DEPLOY_ENABLED == 'true'`), `environment: production`, `cancel-in-progress: false`, step-scoped secrets (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`), public `vars.VITE_GOOGLE_CLIENT_ID`, PRAGMA check, build, `audit:release`, artifact-only D1 injection (`scripts/configure-deploy-d1.ts`), idempotent `wrangler d1 migrations apply --remote -y` (flag verified on Wrangler `4.177.0`), `wrangler deploy`, and retry-enabled `smoke-check.ts` + `curl` header checks. |
+| `scripts/lib/release-checks.ts`, `scripts/audit-release.ts`, `scripts/configure-deploy-d1.ts`, `scripts/smoke-check.ts` | Erasable-TS CLI checks validating `wrangler.jsonc` (`observability.enabled`, `logs.enabled`, `traces.enabled`, `run_worker_first`, placeholder D1 UUID retained, zero secret `vars`), `public/_headers` + `dist/client/_headers` (strict CSP, revalidating `/sw.js`, `/manifest.webmanifest`, `/theme-init.js`, zero `COOP: same-origin`), Worker `< 64 MiB` & zero browser-lib leaks, static assets `< 20,000` / `< 25 MiB`, Chart.js split & SW precache, `skipWaiting` count `1`. |
+| `tests/bench/perf-5000.bench.ts` | Vitest v5 Tinybench multi-year (2024–2026) **5,000-transaction** benchmark (snapshot built once outside hot loops; fixed ID `bench-crud-tx` for idempotent Dexie CRUD iterations). |
+| `tests/unit/release-scripts.test.ts` | 6 unit tests covering JSONC stripping, observability/placeholder guards, `_headers`/COOP audit, built D1 patching, `static-server.ts` HTTP serving/404/SPA fallback, exact-boundary `MockFinPulseApi` pagination, idempotent retries, and Drive Zod contracts. |
+| `tests/worker/d1-schema.test.ts` | Expanded `EXPLAIN QUERY PLAN` check across **all 14 synced tables** (both first-page and continuation `(sync_seq, id)` pull queries; zero `SCAN <table>`). |
+| `docs/operations-runbook.md` | Zero-secret human runbook: GitHub Secret Scanning / Push Protection / Dependabot / `production` Environment / Branch Protection UI steps, Cloudflare D1 (`--location apac`, no `--update-config`) & 5 `wrangler secret put` commands, Google Cloud Console "In Production" unverified + `drive.file` non-sensitive badge + redirect URI setup, Android/Windows PWA install & live SW auto-update check, Layers 1 / 1b (7-day D1 Time Travel verified CLI commands) / 2 / 3 (Excel Bengali CSV) & forgotten-PIN drills, secret rotation table, and $0.00 daily headroom table. |
+
+### 2. 5,000-Transaction Benchmark & Release Quota Audit Numbers
+
+**Tinybench (`npm run bench:perf`, Node `v24.21.0` + `fake-indexeddb`, target `< 50 ms`):**
+
+| Benchmark (5,000 tx, 2024–2026) | Mean | p75 | p99 | Throughput | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `buildHistorySearchIndex` | `12.67 ms` | `13.41 ms` | `23.70 ms` | `85.9 ops/s` | PASS |
+| `filterAndGroupTransactions` (Bengali `'মানিব্যাগ'` + `want` + `#cox-bazar`) | `0.17 ms` | `0.15 ms` | `0.73 ms` | `6,631 ops/s` | PASS |
+| `computeFullAccountingState` (36 months, all 6 PRD formulas) | `14.42 ms` | `14.73 ms` | `15.92 ms` | `69.5 ops/s` | PASS |
+| Dexie CRUD cycle (`put`/`update`/`get`/soft-delete, fixed ID) | `1.72 ms` | `1.73 ms` | `2.75 ms` | `601.9 ops/s` | PASS |
+
+**Release Bundle / Assets / PWA / Observability Audit (`npm run audit:release`):**
+- **Worker bundle (`dist/finpulse/index.js`):** `555,464 B` (`542.45 KiB` / `0.530 MiB`, **`99.17%` headroom** under `64 MiB`), zero browser-lib leaks.
+- **Static assets (`dist/client/` excl. `.assetsignore`):** `15` files (limit `20,000`), total `1,541.52 KiB`, largest `assets/index-DdJfV2Id.js` (`1.166 MiB`, limit `25 MiB`).
+- **Code-split & SW precache:** `mainHasChartJs: false`; `AnalyticsView-DB-2-fHY.js`, `AnalyticsChartsSection-DkNGkM-f.js`, and `theme-init.js` all precached in `dist/client/sw.js` (`17 entries`, `1522.96 KiB`); `swSkipWaitingCount: 1`.
+- **Observability & public config:** `observability.enabled`, `logs.enabled`, `traces.enabled` all `true`; tracked `wrangler.jsonc` retains zeroed placeholder `database_id`; zero secret `vars`; strict CSP & zero `COOP: same-origin`.
+
+### 3. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client`, `sw`, `worker`, `node`, and `e2e` tsconfigs all exit `0` |
+| `npm run lint` | PASS | `0` errors, `0` warnings (ESLint `strictTypeChecked` incl. `tests/e2e` & `tests/bench`) |
+| `npm run db:pragmas:check` | PASS | `filesScanned: 2, filesAffected: 0` |
+| `npm test` | PASS | **63/63 test files, 261/261 tests** (62/62 passed in full run; `release-scripts.test.ts` passed `6/6` immediately after adding missing `schemaVersion: 1` test fixture field); includes **all 14 synced tables** `EXPLAIN QUERY PLAN` check |
+| `npm run bench:perf` | PASS | `4/4` Tinybench benchmarks passed (`0.17 ms`–`14.42 ms` mean, `< 50 ms` target) |
+| `npm run build` | PASS | Worker `555.46 kB` (`126.42 kB` gzip); client precache `17 entries (1522.96 KiB)` |
+| `npm run audit:release` | PASS | `"status": "ok"`, `"errors": []` |
+| `npx wrangler deploy --dry-run` | PASS | `542.45 KiB` / `122.83 KiB` gzip upload; `env.DB` + `env.ASSETS` |
+| `js-yaml` validation | PASS | `ci.yml`, `codeql.yml`, `deploy.yml`, `dependabot.yml` all exit `0` |
+| `git check-ignore` + secret/eval scans | PASS | `playwright-report/`, `test-results/`, `.env`, `.dev.vars`, `.wrangler`, `dist`, `.agent`, `.agents`, `prompt.md` ignored; `DEV_VARS_EXISTS=False`; `FILES_SCANNED=349 SECRET_HITS=0`; `SRC_EVAL_HITS=0` |
+| `code-review` (Standards + Spec vs `aa6fc13`) | PASS | Both HIGH `MockFinPulseApi` bugs (exact-boundary pull + Drive `schemaVersion`), MEDIUM test races, CSP reload persistence, strict `context.route` scoping, and spec coverage gaps resolved and verified |
+
+### 4. PRD Requirement-to-Phase Traceability Sign-Off (`implementation_plan.md` §4)
+
+All PRD sections are implemented and covered by automated unit/UI/Worker tests plus authored Playwright E2E specs: §2.1–§2.3 (P0, P2, P4, P13), Modules 1–15 (P1–P12), Formulas 1–6 (P1, P3, P5–P13), Journeys 1–6 (`J1`: P5/P13, `J2`: P6/P13, `J3`: P7/P13, `J4`: P8/P13, `J5`: P7/P13, `J6`: P4/P13), and §6–§7 (P0, P2, P6, P9, P10, P13).
+
+### 5. Remaining Manual Go-Live & Disaster-Recovery Steps (Pending User Execution — NOT Marked Done)
+
+Follow **`docs/operations-runbook.md`** step by step:
+- [ ] Push `main` to public GitHub repo and confirm first-green `verify`, `e2e` (Playwright), and `CodeQL` runs.
+- [ ] Enable Secret Scanning + Push Protection, Dependabot alerts/security updates, `production` Environment, GitHub Secrets/Variables (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_D1_DATABASE_ID`, `VITE_GOOGLE_CLIENT_ID`, `CLOUDFLARE_D1_DATABASE_NAME`, `PRODUCTION_URL`), and Branch Protection on `main`.
+- [ ] Provision Cloudflare D1 (`finpulse-prod`, `--location apac`) and upload all 5 Worker secrets via `wrangler secret put`.
+- [ ] Configure Google Cloud Console OAuth consent (**"In Production"** unverified, confirm `drive.file` non-sensitive badge, Authorized JS origins + `/api/drive/oauth/callback` redirect URI).
+- [ ] Execute first `deploy.yml` (`workflow_dispatch`), verify green smoke checks, then enable `CLOUDFLARE_DEPLOY_ENABLED=true`.
+- [ ] Run DevTools **Lighthouse** audit (Mobile & Desktop) and verify real Chromium IndexedDB `< 50ms` + offline cold-launch `< 1.5s` + Cloudflare dashboard Worker CPU `< 10ms`.
+- [ ] Install live PWA on **Android Chrome** and **Windows Edge/Chrome**; verify airplane-mode offline usage and live SW `Update available` auto-update toast across a minor deploy bump.
+- [ ] Execute & sign off **Layer 1** (fresh-profile cloud restore), **Layer 1b** (D1 Time Travel `info` awareness), **Layer 2** (real encrypted Drive backup/restore), **Layer 3** (JSON Merge/Replace + Windows Excel Bengali CSV check), and **Forgotten-PIN** online recovery drill with exact paisa parity.
+
+### 6. Known Limitations / Verification Gaps (Non-Blocking)
+- Real browser IndexedDB latency, offline cold-launch `< 1.5s`, Lighthouse score, live Google OAuth popup/redirect, and actual Playwright browser execution are intentionally unexecuted locally under the strict no-browser policy; GitHub Actions runs Playwright E2E and the user runs live production/DR checks per `docs/operations-runbook.md`.
+- `tests/bench/perf-5000.bench.ts` measures Node `fake-indexeddb` rather than Chromium IndexedDB, and uses Vitest module-runner getters for `computeFullAccountingState`.
+- Tracked `wrangler.jsonc` intentionally retains the zeroed placeholder D1 UUID; `scripts/configure-deploy-d1.ts` injects the real ID strictly inside the ephemeral deploy runner artifact (`dist/finpulse/wrangler.json`).

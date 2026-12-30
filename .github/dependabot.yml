@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    ignore:
+      # @cloudflare/vite-plugin v2+ drops wrangler.jsonc support and requires migrating to cf 1.0.
+      - dependency-name: '@cloudflare/vite-plugin'
+        versions: ['>=2.0.0']
+      # typescript-eslint@8.79 caps TypeScript peer support at <6.1.0.
+      - dependency-name: typescript
+        versions: ['>=7.0.0']
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5

@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -31,17 +35,59 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
-      - name: Type-check
+      - name: Type-check all projects (incl. E2E specs)
         run: npm run typecheck
 
       - name: Check D1 migration PRAGMAs
         run: npm run db:pragmas:check
 
-      - name: Run unit and Worker runtime tests
+      - name: Run unit, UI, and Worker runtime tests
         run: npm test
+
+      - name: Run 5,000-tx performance benchmark
+        run: npm run bench:perf
 
       - name: Build production bundle
         run: npm run build
 
+      - name: Audit bundle, static assets, SW precache, observability, and headers
+        run: npm run audit:release
+
       - name: Dry-run Wrangler deploy packaging
         run: npx wrangler deploy --dry-run
+
+  e2e:
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_HTML_OPEN: never
+      VITE_GOOGLE_CLIENT_ID: e2e-test-client-id.apps.googleusercontent.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app with non-secret E2E client ID placeholder
+        run: npm run build
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite (desktop & mobile)
+        run: npx playwright test
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

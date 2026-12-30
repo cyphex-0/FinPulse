@@ -150,12 +150,24 @@ export default defineConfig(
     files: [
       'scripts/**/*.ts',
       'tests/unit/**/*.ts',
+      'tests/bench/**/*.ts',
+      'playwright.config.ts',
       'vite.config.ts',
       'vitest.config.ts',
+      'vitest.bench.config.ts',
       'drizzle.config.ts',
     ],
     languageOptions: {
       globals: globals.node,
+    },
+  },
+  {
+    files: ['tests/e2e/**/*.ts'],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
     },
   },
   {
