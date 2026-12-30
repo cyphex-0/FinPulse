@@ -102,7 +102,7 @@ test.describe('Journey 4 Neutralization, Splits & Dual-Device Auto-Deduct Dedup'
     const splitLine1 = drawer.locator('input[name="splitAmount-1"]');
     await splitLine0.fill('500');
     await splitLine1.fill('200');
-    await expect(drawer.getByText('৳100')).toBeVisible();
+    await expect(drawer.getByText(/Remaining:\s*৳100/)).toBeVisible();
     await page.getByRole('button', { name: 'Save Expense' }).click();
     await expect(drawer).toBeVisible();
 
@@ -159,8 +159,9 @@ test.describe('Journey 4 Neutralization, Splits & Dual-Device Auto-Deduct Dedup'
         await pageB.clock.setFixedTime(new Date('2026-12-01T08:00:00.000Z'));
 
         await signInOwner(pageA);
-        await signInOwner(pageB);
         await expect(pageA.getByText('৳3,200').first()).toBeVisible();
+        // `sharedApi` is already authenticated after Device A signs in, so Device B loads the workspace directly.
+        await pageB.goto('/');
         await expect(pageB.getByText('৳3,200').first()).toBeVisible();
 
         await waitForServiceWorkerControl(pageA);
@@ -193,7 +194,8 @@ test.describe('Journey 4 Neutralization, Splits & Dual-Device Auto-Deduct Dedup'
           window.dispatchEvent(new Event('online'));
         });
         await expect.poll(() => sharedApi.getPushCount()).toBeGreaterThan(pushesBeforeB);
-        await expect(pageB.getByText(/Synced|Online/).first()).toBeVisible();
+        // On mobile (390px) the sync status label text is `hidden sm:inline`, so assert attachment.
+        await expect(pageB.getByText(/Synced|Online/).first()).toBeAttached();
 
         expect(sharedApi.getRecords('recurringOccurrences')).toHaveLength(1);
         expect(sharedApi.getRecords('transactions')).toHaveLength(1);

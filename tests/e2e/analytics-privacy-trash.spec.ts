@@ -56,8 +56,8 @@ test.describe('Analytics Drill-Down, Trash Restore, Privacy Mask & Keyboard Shor
       page.getByRole('navigation', { name: 'Category drill-down breadcrumb' }),
     ).toBeVisible();
     await slices.getByRole('button', { name: /Food/ }).click();
-    await expect(page.getByText('Street tea')).toBeVisible();
-    await expect(page.getByText('Office lunch')).toBeVisible();
+    await expect(page.getByText('Street tea', { exact: true })).toBeVisible();
+    await expect(page.getByText('Office lunch', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'All Categories' }).click();
 
     // Waste detector displays Micro-Leakage want item (৳30)
@@ -108,7 +108,7 @@ test.describe('Analytics Drill-Down, Trash Restore, Privacy Mask & Keyboard Shor
       .getByRole('button', { name: /Restore/ })
       .first()
       .click();
-    await expect(page.getByText(/restored/i)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: /restored/i })).toBeVisible();
 
     await navigateToRoute(page, 'history');
     await expect(page.getByText('Deleted ride')).toBeVisible();

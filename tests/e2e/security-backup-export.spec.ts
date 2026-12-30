@@ -32,7 +32,7 @@ test.describe('PIN Lock, Recovery, Backup Export/Encrypt/Import, CSV & Drive Bac
     await navigateToRoute(page, 'home');
     await context.setOffline(true);
     await page.getByRole('button', { name: 'Quick add Transport expense' }).click();
-    await page.getByRole('button', { name: '+৳50' }).click();
+    await page.getByRole('button', { name: '+ ৳50' }).click();
     await page.getByRole('button', { name: 'Save Expense' }).click();
     await expect(page.getByText('৳1,150').first()).toBeVisible();
 
@@ -114,7 +114,7 @@ test.describe('PIN Lock, Recovery, Backup Export/Encrypt/Import, CSV & Drive Bac
     // Add a newer local entry (balance = 1125 - 20 = 1105)
     await navigateToRoute(page, 'home');
     await page.getByRole('button', { name: 'Quick add Transport expense' }).click();
-    await page.getByRole('button', { name: '+৳20' }).click();
+    await page.getByRole('button', { name: '+ ৳20' }).click();
     await page.getByRole('button', { name: 'Save Expense' }).click();
     await expect(page.getByText('৳1,105').first()).toBeVisible();
 
@@ -143,7 +143,7 @@ test.describe('PIN Lock, Recovery, Backup Export/Encrypt/Import, CSV & Drive Bac
 
     await navigateToRoute(page, 'home');
     await page.getByRole('button', { name: 'Quick add Transport expense' }).click();
-    await page.getByRole('button', { name: '+৳50' }).click();
+    await page.getByRole('button', { name: '+ ৳50' }).click();
     await page.getByRole('button', { name: 'Save Expense' }).click();
     await expect(page.getByText('৳1,055').first()).toBeVisible();
 
@@ -161,7 +161,7 @@ test.describe('PIN Lock, Recovery, Backup Export/Encrypt/Import, CSV & Drive Bac
     await page.getByRole('button', { name: 'Replace All Local Data…' }).click();
     await page.getByRole('button', { name: 'Continue to Final Confirm' }).click();
     await page.locator('input[name="replaceConfirm"]').fill('REPLACE');
-    await page.getByRole('button', { name: 'Replace All Local Data' }).click();
+    await page.getByRole('button', { name: 'Replace All Local Data', exact: true }).click();
     await expect(page.getByText(/Full Replace complete/)).toBeVisible();
 
     await navigateToRoute(page, 'home');

@@ -57,13 +57,14 @@ test.describe('Core PRD User Journeys (Journeys 1, 2, 3 & 5)', () => {
 
     await context.setOffline(true);
 
-    // Quick-add Transport via +৳20 preset chip
+    // Quick-add Transport via + ৳20 preset chip
     await page.getByRole('button', { name: 'Quick add Transport expense' }).click();
-    await page.getByRole('button', { name: '+৳20' }).click();
+    await page.getByRole('button', { name: '+ ৳20' }).click();
     await page.getByRole('button', { name: 'Save Expense' }).click();
 
     await expect(page.getByText('৳480').first()).toBeVisible();
-    await expect(page.getByText(/1 pending/).first()).toBeVisible();
+    // On mobile (390px) the sync status label text is `hidden sm:inline`, so assert attachment.
+    await expect(page.getByText(/1 pending/).first()).toBeAttached();
 
     // Second Transport entry using inline calculator `20+35+15` -> 70
     await page.getByRole('button', { name: 'Quick add Transport expense' }).click();
@@ -73,14 +74,14 @@ test.describe('Core PRD User Journeys (Journeys 1, 2, 3 & 5)', () => {
     await page.getByRole('button', { name: 'Save Expense' }).click();
 
     await expect(page.getByText('৳410').first()).toBeVisible();
-    await expect(page.getByText(/2 pending/).first()).toBeVisible();
+    await expect(page.getByText(/2 pending/).first()).toBeAttached();
 
     // Reconnect and sync
     await context.setOffline(false);
     await page.evaluate(() => {
       window.dispatchEvent(new Event('online'));
     });
-    await expect(page.getByText(/Synced|Online/).first()).toBeVisible();
+    await expect(page.getByText(/Synced|Online/).first()).toBeAttached();
     await expect.poll(() => mockApi.getRecords('transactions').length).toBeGreaterThanOrEqual(2);
   });
 
@@ -113,11 +114,11 @@ test.describe('Core PRD User Journeys (Journeys 1, 2, 3 & 5)', () => {
     await navigateToRoute(page, 'wallets');
     await page.getByRole('tab', { name: 'Tuition' }).click();
     await expect(page.getByText('Amina')).toBeVisible();
-    await expect(page.getByText('UNPAID')).toBeVisible();
+    await expect(page.getByText('UNPAID', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Mark Paid' }).click();
     await page.getByRole('button', { name: 'Confirm Payment' }).click();
-    await expect(page.getByText('PAID')).toBeVisible();
+    await expect(page.getByText('PAID', { exact: true })).toBeVisible();
 
     // Transfer ৳3,000 from মানিব্যাগ -> Savings Wallet
     await navigateToRoute(page, 'home');

@@ -37,8 +37,9 @@ test.describe('Responsive Layout (Desktop 1440×900 & Mobile 390×844) & Light/D
     for (const themeLabel of ['Light', 'Dark'] as const) {
       await navigateToRoute(page, 'settings');
       await page.getByRole('radio', { name: themeLabel, exact: true }).click();
-      await expect(page.locator('html')).toHaveClass(
-        themeLabel === 'Dark' ? /dark/ : /^(?!.*dark)/,
+      await expect(page.locator('html')).toHaveAttribute(
+        'data-theme',
+        themeLabel === 'Dark' ? 'dark' : 'light',
       );
 
       for (const route of ['home', 'history', 'analytics', 'wallets', 'settings'] as const) {
@@ -49,6 +50,6 @@ test.describe('Responsive Layout (Desktop 1440×900 & Mobile 390×844) & Light/D
 
     // Theme persists across reload
     await page.reload();
-    await expect(page.locator('html')).toHaveClass(/dark/);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 });
