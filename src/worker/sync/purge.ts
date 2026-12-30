@@ -1,52 +1,58 @@
 import type { SyncEntityName } from '../../shared/constants';
-import { SYNC_PURGE_RETENTION_DAYS, type SyncPurgeResponse } from '../../shared/sync';
+import {
+  SYNC_MAX_PURGE_ITEMS,
+  SYNC_PURGE_RETENTION_DAYS,
+  type SyncPurgeItemRef,
+  type SyncPurgeItemsResponse,
+  type SyncPurgeResponse,
+} from '../../shared/sync';
 
 const MS_PER_DAY = 86_400_000;
 const MAX_REPEAT_PURGE_PASSES = 10;
 
-interface PurgeStep {
+interface PurgeStepSpec {
   readonly entity: SyncEntityName;
-  readonly sql: string;
+  readonly tableSql: string;
+  readonly extraGuardSql: string;
   readonly repeatable?: boolean;
 }
 
 /**
- * Child-before-parent 30-day soft-delete hard-purge sequence.
- * Every parent DELETE carries `NOT EXISTS` FK guards so active or `< 30d` child rows
- * are never orphaned and SQLite FK constraints never throw.
+ * Shared child-before-parent FK-safe DELETE specs used by both:
+ * - `handleSyncPurge` (>30-day automatic/manual retention cleanup)
+ * - `handleSyncPurgeItems` (explicit manual permanent delete of already soft-deleted Trash rows)
  */
-const PURGE_STEPS: readonly PurgeStep[] = [
+const PURGE_STEP_SPECS: readonly PurgeStepSpec[] = [
   {
     entity: 'categoryReallocations',
-    sql: 'DELETE FROM category_reallocations WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'category_reallocations',
+    extraGuardSql: '',
   },
   {
     entity: 'debtEntries',
-    // Break the mutual debt_entries <-> debt_movement transactions cycle safely:
-    // Allow purging an expired debt_entry when its linked transaction is also expired
-    // (or missing), while keeping it whenever a referencing transaction is active or <30d.
-    sql:
-      'DELETE FROM debt_entries WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
-      'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.source_debt_entry_id = debt_entries.id ' +
-      'AND NOT (t.deleted_at IS NOT NULL AND t.deleted_at <= ?1))',
+    tableSql: 'debt_entries',
+    extraGuardSql: '',
   },
   {
     entity: 'recurringOccurrences',
-    sql: 'DELETE FROM recurring_occurrences WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'recurring_occurrences',
+    extraGuardSql: '',
   },
   {
     entity: 'quickTemplates',
-    sql: 'DELETE FROM quick_templates WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'quick_templates',
+    extraGuardSql: '',
   },
   {
     entity: 'transactionSplits',
-    sql: 'DELETE FROM transaction_splits WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'transaction_splits',
+    extraGuardSql: '',
   },
   {
     entity: 'transactions',
+    tableSql: 'transactions',
     repeatable: true,
-    sql:
-      'DELETE FROM transactions WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
+    extraGuardSql:
       'AND NOT EXISTS (SELECT 1 FROM transactions child WHERE child.linked_parent_transaction_id = transactions.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM recurring_occurrences r WHERE r.linked_transaction_id = transactions.id) ' +
@@ -54,35 +60,36 @@ const PURGE_STEPS: readonly PurgeStep[] = [
   },
   {
     entity: 'recurringRules',
-    sql:
-      'DELETE FROM recurring_rules WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
+    tableSql: 'recurring_rules',
+    extraGuardSql:
       'AND NOT EXISTS (SELECT 1 FROM recurring_occurrences r WHERE r.rule_id = recurring_rules.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.recurring_rule_id = recurring_rules.id)',
   },
   {
     entity: 'monthlyGoals',
-    sql: 'DELETE FROM monthly_goals WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'monthly_goals',
+    extraGuardSql: '',
   },
   {
     entity: 'savingsGoals',
-    sql: 'DELETE FROM savings_goals WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'savings_goals',
+    extraGuardSql: '',
   },
   {
     entity: 'tuitionStudents',
-    sql:
-      'DELETE FROM tuition_students WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
+    tableSql: 'tuition_students',
+    extraGuardSql:
       'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.tuition_student_id = tuition_students.id)',
   },
   {
     entity: 'contacts',
-    sql:
-      'DELETE FROM contacts WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
-      'AND NOT EXISTS (SELECT 1 FROM debt_entries d WHERE d.contact_id = contacts.id)',
+    tableSql: 'contacts',
+    extraGuardSql: 'AND NOT EXISTS (SELECT 1 FROM debt_entries d WHERE d.contact_id = contacts.id)',
   },
   {
     entity: 'wallets',
-    sql:
-      'DELETE FROM wallets WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
+    tableSql: 'wallets',
+    extraGuardSql:
       'AND NOT EXISTS (SELECT 1 FROM tuition_students ts WHERE ts.default_wallet_id = wallets.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM recurring_rules rr WHERE rr.default_wallet_id = wallets.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.wallet_id = wallets.id OR t.target_wallet_id = wallets.id) ' +
@@ -91,9 +98,9 @@ const PURGE_STEPS: readonly PurgeStep[] = [
   },
   {
     entity: 'categories',
+    tableSql: 'categories',
     repeatable: true,
-    sql:
-      'DELETE FROM categories WHERE deleted_at IS NOT NULL AND deleted_at <= ?1 ' +
+    extraGuardSql:
       'AND NOT EXISTS (SELECT 1 FROM categories child WHERE child.parent_id = categories.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM recurring_rules rr WHERE rr.sub_category_id = categories.id) ' +
       'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.sub_category_id = categories.id) ' +
@@ -103,9 +110,18 @@ const PURGE_STEPS: readonly PurgeStep[] = [
   },
   {
     entity: 'appPreferences',
-    sql: 'DELETE FROM app_preferences WHERE deleted_at IS NOT NULL AND deleted_at <= ?1',
+    tableSql: 'app_preferences',
+    extraGuardSql: '',
   },
 ];
+
+function makePlaceholders(count: number, startIndex: number): string {
+  const parts: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    parts.push(`?${String(startIndex + i)}`);
+  }
+  return parts.join(', ');
+}
 
 export async function handleSyncPurge(
   db: D1Database,
@@ -122,11 +138,23 @@ export async function handleSyncPurge(
   const purgedByTable: Record<string, number> = {};
   let purgedTotal = 0;
 
-  for (const step of PURGE_STEPS) {
+  for (const step of PURGE_STEP_SPECS) {
+    // Break the mutual debt_entries <-> debt_movement transactions cycle safely:
+    // Allow purging an expired debt_entry when its linked transaction is also expired
+    // (or missing), while keeping it whenever a referencing transaction is active or <30d.
+    const guardSql =
+      step.entity === 'debtEntries'
+        ? 'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.source_debt_entry_id = debt_entries.id ' +
+          'AND NOT (t.deleted_at IS NOT NULL AND t.deleted_at <= ?1))'
+        : step.extraGuardSql;
+    const sql =
+      `DELETE FROM ${step.tableSql} WHERE deleted_at IS NOT NULL AND deleted_at <= ?1` +
+      (guardSql.length > 0 ? ` ${guardSql}` : '');
+
     let entityDeleted = 0;
     const maxPasses = step.repeatable === true ? MAX_REPEAT_PURGE_PASSES : 1;
     for (let pass = 0; pass < maxPasses; pass += 1) {
-      const result = await db.prepare(step.sql).bind(cutoffIso).run();
+      const result = await db.prepare(sql).bind(cutoffIso).run();
       const changes = result.meta.changes;
       entityDeleted += changes;
       if (changes === 0) {
@@ -143,6 +171,98 @@ export async function handleSyncPurge(
     serverTime,
     cutoffIso,
     retentionDays,
+    purgedTotal,
+    purgedByTable,
+  };
+}
+
+/**
+ * Permanently deletes explicitly requested rows strictly when `deleted_at IS NOT NULL`
+ * on D1, executing child-before-parent with `NOT EXISTS` FK guards and safe mutual
+ * `debt_entries <-> debt_movement` cycle breaking. Active rows are never touched.
+ */
+export async function handleSyncPurgeItems(
+  db: D1Database,
+  items: readonly SyncPurgeItemRef[],
+  now: Date,
+): Promise<SyncPurgeItemsResponse> {
+  if (items.length > SYNC_MAX_PURGE_ITEMS) {
+    throw new Error(`At most ${String(SYNC_MAX_PURGE_ITEMS)} items may be purged per request.`);
+  }
+  const serverTime = now.toISOString();
+  const idsByEntity = new Map<SyncEntityName, string[]>();
+  const seenByEntity = new Map<SyncEntityName, Set<string>>();
+
+  for (const item of items) {
+    let seen = seenByEntity.get(item.table);
+    if (seen === undefined) {
+      seen = new Set<string>();
+      seenByEntity.set(item.table, seen);
+    }
+    if (seen.has(item.id)) {
+      continue;
+    }
+    seen.add(item.id);
+    const list = idsByEntity.get(item.table);
+    if (list !== undefined) {
+      list.push(item.id);
+    } else {
+      idsByEntity.set(item.table, [item.id]);
+    }
+  }
+
+  const selectedTxIds = idsByEntity.get('transactions') ?? [];
+  const purgedByTable: Record<string, number> = {};
+  let purgedTotal = 0;
+
+  for (const step of PURGE_STEP_SPECS) {
+    const ids = idsByEntity.get(step.entity);
+    if (ids === undefined || ids.length === 0) {
+      continue;
+    }
+
+    const idPlaceholders = makePlaceholders(ids.length, 1);
+    let guardSql = step.extraGuardSql;
+    let params: string[] = [...ids];
+
+    if (step.entity === 'debtEntries') {
+      if (selectedTxIds.length > 0) {
+        const txPlaceholders = makePlaceholders(selectedTxIds.length, ids.length + 1);
+        guardSql =
+          'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.source_debt_entry_id = debt_entries.id ' +
+          `AND NOT (t.deleted_at IS NOT NULL AND t.id IN (${txPlaceholders})))`;
+        params = [...ids, ...selectedTxIds];
+      } else {
+        guardSql =
+          'AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.source_debt_entry_id = debt_entries.id)';
+      }
+    }
+
+    const sql =
+      `DELETE FROM ${step.tableSql} WHERE deleted_at IS NOT NULL AND id IN (${idPlaceholders})` +
+      (guardSql.length > 0 ? ` ${guardSql}` : '');
+
+    let entityDeleted = 0;
+    const maxPasses = step.repeatable === true ? MAX_REPEAT_PURGE_PASSES : 1;
+    for (let pass = 0; pass < maxPasses; pass += 1) {
+      const result = await db
+        .prepare(sql)
+        .bind(...params)
+        .run();
+      const changes = result.meta.changes;
+      entityDeleted += changes;
+      if (changes === 0) {
+        break;
+      }
+    }
+    if (entityDeleted > 0) {
+      purgedByTable[step.entity] = entityDeleted;
+      purgedTotal += entityDeleted;
+    }
+  }
+
+  return {
+    serverTime,
     purgedTotal,
     purgedByTable,
   };

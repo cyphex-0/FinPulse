@@ -1,5 +1,7 @@
 import type {
   SyncPullResponse,
+  SyncPurgeItemsRequest,
+  SyncPurgeItemsResponse,
   SyncPurgeResponse,
   SyncPushRequest,
   SyncPushResponse,
@@ -39,4 +41,5 @@ export interface SyncApiClient {
   push: (request: SyncPushRequest) => Promise<SyncPushResponse>;
   pull: (params: SyncPullParams) => Promise<SyncPullResponse>;
   purge: (retentionDays?: number) => Promise<SyncPurgeResponse>;
+  purgeItems: (request: SyncPurgeItemsRequest) => Promise<SyncPurgeItemsResponse>;
 }

@@ -105,7 +105,17 @@ function makeMockApi(overrides?: Partial<SyncApiClient>): SyncApiClient {
         purgedByTable: {},
       }),
     ),
-    ...overrides,
+    purgeItems: vi.fn(() =>
+      Promise.resolve({
+        serverTime: BASE_ISO,
+        purgedTotal: 0,
+        purgedByTable: {},
+      }),
+    ),
+    ...(overrides?.push !== undefined ? { push: overrides.push } : {}),
+    ...(overrides?.pull !== undefined ? { pull: overrides.pull } : {}),
+    ...(overrides?.purge !== undefined ? { purge: overrides.purge } : {}),
+    ...(overrides?.purgeItems !== undefined ? { purgeItems: overrides.purgeItems } : {}),
   };
 }
 

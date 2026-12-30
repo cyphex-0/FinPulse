@@ -922,3 +922,76 @@ Defined in **`src/client/components/bento-tokens.ts`**:
 - **Hooks ready for Phases 11–12:**
   - **Phase 11 (Trash, PIN, Backup & Consolidated Settings):** `appPreferences.microLeakageThresholdPaisa` and `microLeakageMode` are already inside `SYNC_ENTITY_ORDER` / `syncedSnapshotV1Schema` and sync cleanly across backups; soft-deleted transactions from `AnalyticsDrillDownPanel` remain recoverable for 30-day Trash restoration.
   - **Phase 12 (Drive Backup & Security/Privacy Audit):** Audit Chart.js canvases, tooltips, axes, data labels, and Analytics controls live in browser alongside the rest of the app (static/SSR Privacy Mask coverage already locked by `tests/ui/phase10-privacy-mask.test.tsx` and `tests/unit/analytics-chart-privacy.test.ts`).
+
+
+---
+
+## Phase 11: 30-Day Recycle Bin, Local PIN Lock, Consolidated Settings & Layer 3 Portable Backups
+
+- **Status:** Completed (all CLI verification checks passing; manual browser/PWA/Excel verification pending user execution)
+- **Completion Date:** 2026-12-30
+- **Approach:** Strict TDD Red → Green vertical slices across 6 public seams (`backup-crypto-and-envelope`, `backup-service`, `trash-service`, `pin-service`, `phase11-privacy-mask`, and real `workerd` D1 `phase11-sync-purge`), followed by parallel two-axis `code-review` (**Standards** + `web-design-guidelines` + Fowler 12-smell baseline, and **Spec** against Module 15, Confirmed Decisions Log #10, §2.4 & locked edge-case guards) pinned to `23c75cf`. All High/Medium/Low actionable findings were fixed and verified via CLI (zero browser launched).
+
+### 1. Summary of Everything Implemented
+
+- **Reusable Layer 3 Backup Core (`src/shared/backup/` + `src/client/features/backup/`):**
+  - Pure, runtime-neutral Web Crypto & canonical JSON envelope (`format: "finpulse-backup"`, `schemaVersion: 1`, `exportedAt`, `timezone`, `encrypted`, `sha256Checksum`, `payload`) capturing strictly the 14 synced entities (`syncedSnapshotV1Schema`; zero device-local PIN/session secrets or server `drive_credentials`).
+  - Zero-knowledge `PBKDF2-HMAC-SHA256` (`210,000` iterations, bounds-checked `100,000..2,000,000` on decrypt to block downgrade/DoS) + `AES-256-GCM` with random 16-byte salt & 12-byte IV via `crypto.getRandomValues()` and AAD binding (`schemaVersion`, `exportedAt`, `timezone`, `sha256Checksum`). Never trims passphrases on encrypt or decrypt (only rejects empty/whitespace-only on encrypt). Enforces a `25 MB` file-size cap before `JSON.parse`.
+  - Pre-write validation verifies format, schema version, optional decryption, constant-time canonical SHA-256 checksum, 2-level category hierarchy, intra-snapshot unique keys, and `validateSplitGroup` **before** any Dexie write.
+  - **Atomic Merge & Full Replace routed strictly through `src/client/sync/outbox.ts`:**
+    - `mergeSyncedSnapshot`: idempotent LWW (`compareLww`: `updatedAt` + `deviceId`), inserts missing rows & updates older local rows marked dirty for sync, updates unique-key conflicts (`monthlyGoals.monthKey`, `recurringOccurrences.[ruleId+cycleKey]`, recurring `transactions.[recurringRuleId+recurringCycleKey]`) **in-place** under the existing local UUID (so D1 LWW push converges cleanly), blocks reparenting a local root category with children, strips imported IDs from `pendingCloudPurgeIds`, and never touches device-local `localState` settings.
+    - `replaceSyncedSnapshot`: pre-validates snapshot, clears the 14 synced tables + stale `dirty:*` flags inside a single atomic Dexie `rw` tx (preserving all device-local PIN, `cachedProfile`, theme, privacy mask, cursor, and `deviceId` keys), resets imported `syncSeq` to `0`, bumps `updatedAt = nowIso` & `deviceId`, marks every imported row dirty for Phase 4 push, strips overlapping `pendingCloudPurgeIds`, catches any constraint error atomically as `BackupError('INVALID_PAYLOAD')`, and always notifies the sync coordinator (even for empty snapshots).
+  - **Full Ledger CSV Export (`buildFullLedgerCsv`):** Reuses Phase 6's `buildHistorySearchIndex`, `filterAndGroupTransactions` (`dateRange: 'all'`), and `buildTransactionsCsv` verbatim — `\uFEFF` UTF-8 BOM, `\r\n` CRLF, Bengali UTF-8, unmasked numeric amounts with negative signs intact, split details, and text-only formula neutralization.
+  - **Backups UI (`BackupsView.tsx`):** Clean `<DriveBackupSlot />` placeholder for Phase 12, Export JSON (with explicit zero-knowledge no-backdoor passphrase warning), Import JSON (`.json` picker, stale-file cancellation via `importGenRef`, inline passphrase prompt, counts/dates-only `BackupPreviewPanel`), Merge, and 2-step double-confirmed **Full Replace** (`FullReplaceConfirmModal` with `useShortcut('Escape')`, `isTopOverlay`, inline pre-replace safety backup download with `.catch()` error display, and typing `REPLACE`).
+- **30-Day Recycle Bin (`src/client/features/trash/` + `POST /api/sync/purge-items`):**
+  - Groups soft-deleted transactions with linked transfer fees deleted in the **same batch** (`fee.deletedAt === transfer.deletedAt`, preventing resurrection of fees removed earlier via `EditTransferDrawer`), matching split lines (`validateSplitGroup`), and linked deleted debt entries; surfaces standalone deleted `old_existing_due` debt entries, quick templates, savings goals, recurring rules, tuition students, contacts, wallets, and categories inside collapsible **"Other Deleted Items"**.
+  - Countdown badge (`0..30` clamped, `"Expires today"` at `0`), 1-tap **Restore** routing through `restoreDeletedTransaction` / `outbox.restoreSyncedRecord` (preserving debt/split/recurring invariants and stripping restored IDs from `pendingCloudPurgeIds`), and **Delete Permanently** with `<ConfirmDialog />`.
+  - **D1 Zombie-Row Guard & Child-Before-Parent Purge:** Added `POST /api/sync/purge-items` (Hono v5 `defineMiddleware` `requireAllowedOrigin` + Phase 2 auth cookie, strictly `deleted_at IS NOT NULL`, `<= 80` items/request, shared child-before-parent `NOT EXISTS` FK guards & `debt_entries ↔ debt_movement` cycle breaker) alongside unchanged `POST /api/sync/purge` (`retentionDays >= 30`). `permanentlyDeleteTrashRefs` captures unpushed/dirty tombstones inside `outbox.permanentlyDeleteLocalTombstones`, pushes them **first** when online, inspects `api.push` `results` (retaining rejected/conflicting items instead of silently dropping them), orders eligible items child-before-parent with paired debt/tx chunks, and atomically persists offline/failed items into `pendingCloudPurgeIds` (`enqueuePendingCloudPurgeItems`). `runAutoPurgeSweep` always flushes queued cloud deletes on reconnect even inside the 12h retention-sweep cooldown, and only stamps `lastAutoPurgeAt` after a clean online sweep.
+- **Optional Local PIN Lock (`src/client/features/security/`):**
+  - 4–6 digit PIN hashed device-locally with a fresh 16-byte CSPRNG salt and `PBKDF2-HMAC-SHA256` (`210,000` iterations), verified via portable constant-time byte XOR comparator (`constantTimeEqualHex`). Stored strictly in Dexie `localState` (never synced, never exported).
+  - Auto-lock timeouts (`Immediate`, `1 min`, `5 min`, `15 min`), 5-attempt / 30s cooldown, Change/Disable (current PIN required), **Lock Now** button, honest casual-privacy-lock disclaimer (NOT full IndexedDB disk encryption).
+  - Cold-boot neutral screen while reading `localState` (zero financial figure flash & zero PIN pad flash when disabled); `PinLockProvider` mounts strictly when `canAccessLocalApp` is true (keeping `SignInView` clean and unlocked); when locked, hard-blocks **all** 6 shortcuts (`N`, `I`, `T`, `/`, `P`, `Esc`) via `pushHardShortcutBlock` in `overlay-stack.ts`, sets `document.title = 'Locked · FinPulse'` (restoring route title cleanly on unlock), wraps the entire workspace (`UndoToastProvider`, drawers, `OnboardingGate`, `AppShell`, `SwUpdateToast`) in `inert` + `aria-hidden`, and renders `PinLockOverlay` outside at `z-[80]`.
+  - **Forgotten-PIN Online Recovery (`pin-recovery.ts`):** Reuses existing fail-closed `POST /api/auth/google` (via `AuthProvider.signInWithGoogleIdToken`). Offline returns a friendly retry-when-online notice; `401`/`403` keeps PIN locked; `200 ok` clears strictly `pin*` keys in `localState` while preserving 100% of synced and unsynced (`dirty:*`) data.
+- **Consolidated `More / Settings` Hub (`src/client/features/settings/SettingsView.tsx`):**
+  - Extracted from `StubViews.tsx` into 8 accessible roving-tabindex tabs: `General` | `Categories` | `Recurring` | `Goals` | `Reminders` | `Security` | `Trash` | `Backups`.
+  - `General` includes Profile/Sync/Re-auth (w/ live pending count, last synced, `Sync Now`, inline `Sign In Again` when expired, offline-guarded `Sign Out`), synced **Currency/Grouping/Decimals/Timezone** (`updateDisplayPreferences` w/ live `<MoneyAmount />` preview), Appearance (synced to `appPreferences.theme` when present), Accounting Rules (`includeDirectRepaymentsInMonthlySavings` + `showAllTimeSavingsOnHome`), Management Shortcuts (Categories, Quick Templates opening `<TemplatesManagerDrawer />`, Recurring, Goals, Reminders, Security, Trash, Backups, Review Ritual, conditional Setup Wizard), and Keyboard Shortcuts (reusing shared `formatShortcutKeycap`).
+- **Out of Scope Honored (Phase 12):** Zero Google Drive OAuth `drive.file` code exchange, zero server refresh-token encryption, and zero Drive API calls exist in `src/`.
+
+### 2. Exact Reusable Exports for Phase 12 (Consume Verbatim — Zero Duplication)
+
+| Module | Exported Helpers / Types |
+| :--- | :--- |
+| `src/shared/backup` (re-exported via `src/shared`) | `BACKUP_FORMAT`, `BACKUP_ENVELOPE_SCHEMA_VERSION`, `BACKUP_MAX_FILE_BYTES`, `BACKUP_PBKDF2_ITERATIONS`, `BACKUP_MIN_PBKDF2_ITERATIONS`, `BACKUP_MAX_PBKDF2_ITERATIONS`, `BACKUP_SALT_BYTES`, `BACKUP_IV_BYTES`, `BACKUP_AES_KEY_BITS`, `BackupError`, `type BackupErrorCode`, `type EncryptedBackupPayload`, `type BackupEnvelope`, `type BuildBackupEnvelopeOptions`, `type DecodedBackup`, `type VerifyAndDecodeOptions`, `type BackupPreviewSummary`, `type EntityCountSummary`, `backupEnvelopeSchema`, `encryptedBackupEnvelopeSchema`, `unencryptedBackupEnvelopeSchema`, `encryptedBackupPayloadSchema`, `buildBackupEnvelope`, `parseBackupEnvelope`, `verifyAndDecodeBackup`, `validateSnapshotIntegrity`, `buildBackupPreview`, `encryptBackupPayload`, `decryptBackupPayload`, `computeSha256Hex`, `canonicalizeJson`, `derivePbkdf2KeyBits`, `constantTimeEqualBytes`, `constantTimeEqualHex`, `bytesToBase64`, `base64ToBytes`, `bytesToHex`, `hexToBytes` |
+| `src/client/features/backup` (`index.ts`) | `exportSnapshotFromDb`, `exportBackupJson`, `inspectBackupFile`, `importBackupMerge`, `importBackupFullReplace`, `buildFullLedgerCsv`, `makeBackupFilename`, `makeFullCsvFilename`, `readLastLocalBackupAt`, `recordLocalBackupCompletedAt`, `subscribeToLocalBackupTimestamp`, `downloadJsonFile`, `DriveBackupSlot`, `type ExportBackupJsonResult`, `type InspectBackupResult`, `type BackupMergeResult`, `type BackupReplaceResult`, `type BackupTableMergeStats`, `type DriveBackupSlotProps` |
+| `src/client/sync/outbox.ts` | `mergeSyncedSnapshot`, `replaceSyncedSnapshot`, `permanentlyDeleteLocalTombstones` (plus `SyncOutbox` instance methods) |
+| `src/client/storage/pending-purge-queue.ts` | `readPendingCloudPurgeQueue`, `enqueuePendingCloudPurgeItems`, `stripRefsFromPendingCloudPurgeQueue`, `mergePurgeEntries`, `mergePendingCloudPurgeItems` |
+| `src/client/components/date-format.ts` | `formatShortDateTime`, `formatLocalDateDisplay` |
+| `src/client/shortcuts/shortcuts-context.ts` | `formatShortcutKeycap` |
+| `src/client/components/overlay-stack.ts` | `pushHardShortcutBlock`, `popHardShortcutBlock`, `isHardShortcutBlocked` |
+
+### 3. Settings Drive Slot & Weekly Backup Reminder Hook
+
+- **Phase 12 Google Drive Slot Location:** `src/client/features/backup/DriveBackupSlot.tsx` (`data-slot="phase-12-drive-backup"`), mounted at the top of `src/client/features/backup/BackupsView.tsx` (pass `driveSlot={...}` prop from `SettingsView` or render directly inside `DriveBackupSlot`).
+- **Local Backup Timestamp & Weekly Reminder Hook:** `Phase11MaintenanceBridge` in `src/client/App.tsx` reads `LOCAL_STATE_KEYS.lastLocalBackupAt` via `readLastLocalBackupAt(db)` + `subscribeToLocalBackupTimestamp(...)` and registers `{ lastBackupAt, daysThreshold: 7, actionLabel: 'Open Backups', onAction }` into Phase 8's `useReminderEngine().actions.setBackupReminderSource(...)`. Phase 12 can combine `max(lastLocalBackupAt, lastDriveBackupAt)` into this same bridge cleanly.
+
+### 4. CLI Verification Results
+
+| Command / Check | Result | Notes |
+| :--- | :--- | :--- |
+| `npx hono routes src/worker/index.ts` | PASS | 9 routes registered incl. `/api/sync/push`, `/pull`, `/purge`, `/purge-items` |
+| `npm run format:check` | PASS | All matched files formatted with Prettier |
+| `npm run typecheck` | PASS | `cf-typegen` + `client` (incl. `tests/ui`), `sw`, `worker`, and `node` (DOM-free!) all exit 0 |
+| `npm run lint` | PASS | 0 errors, 0 warnings |
+| `npm test` | PASS | **59/59 test files, 234/234 tests** (`unit` + `ui` + `worker` in `workerd`) in `12.66s` |
+| `npm run build` | PASS | Worker `353.37 kB` (`82.92 kB` gzip); `AnalyticsView` `36.44 kB` & `AnalyticsChartsSection` `233.56 kB` remain code-split & precached (`16 entries`, `1489.67 KiB`); main chunk `1,188.52 kB` (`295.54 kB` gzip) |
+| `npx wrangler deploy --dry-run` | PASS | `345.09 KiB` / `80.53 KiB` gzip upload; 17 asset files; exit 0 |
+| Static security & leak scans | PASS | `WORKER_LEAK=False`; `MAIN_HAS_CHARTJS=False`; `SW_HAS_CHART=True`; `SW_HAS_ANALYTICS=True`; `SRC_EVAL_HITS=0`; `Math.random` only in Phase 4 backoff jitter (`coordinator.ts:139`); zero Drive OAuth/API calls in `src/`; `FILES_SCANNED=310 SECRET_HITS=0` |
+| `code-review` (Standards + Spec) | PASS | Parallel two-axis review pinned to `23c75cf`; all High/Medium/Low actionable findings & `web-design-guidelines` items fixed with regression tests |
+
+### 5. Caveats & Notes for Phase 12
+
+- **Zero schema migrations:** `DEXIE_SCHEMA_VERSION = 1` and D1 Drizzle migrations remain unchanged (`localState` stores all new device-local keys cleanly; `drive_credentials` already exists from Phase 1).
+- **Full Replace extra cloud rows caveat:** Atomic Full Replace swaps the 14 synced Dexie tables locally, resets imported `syncSeq` to `0`, bumps `updatedAt = nowIso`, and marks every imported row dirty for Phase 4 push. Extra D1 rows whose IDs are *absent* from an older backup are not automatically wiped on D1 during push (clearly warned in the Step 1 confirmation modal; matches Phase 4's non-destructive LWW contract).
+- **Client bundle size:** `dist/client/assets/index-*.js` is `1,188.52 kB` (`295.54 kB` gzip) with Chart.js staying cleanly off the critical path.
+- **Offline permanent delete caveat:** `pendingCloudPurgeIds` retains minimal tombstones for deleted `syncSeq > 0` / dirty rows so reconnect flushes push tombstones before calling `/api/sync/purge-items`. While local `dirty:*` clears on local hard delete, an in-flight pull started right before permanent delete could briefly restore the row locally before D1 purges it.
+- **Passphrase whitespace:** Passphrases are never silently trimmed on encrypt or decrypt; leading/trailing spaces are significant.

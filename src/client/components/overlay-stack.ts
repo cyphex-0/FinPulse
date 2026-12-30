@@ -22,3 +22,19 @@ export function isTopOverlay(id: string): boolean {
 export function hasOpenOverlay(): boolean {
   return openOverlayStack.length > 0;
 }
+
+// Hard shortcut blockers (e.g. Phase 11 PIN Lock overlay / cold-boot PIN check)
+// suppress EVERY global shortcut including `P` (Privacy Mask) and `Escape`.
+const hardShortcutBlockers = new Set<string>();
+
+export function pushHardShortcutBlock(id: string): void {
+  hardShortcutBlockers.add(id);
+}
+
+export function popHardShortcutBlock(id: string): void {
+  hardShortcutBlockers.delete(id);
+}
+
+export function isHardShortcutBlocked(): boolean {
+  return hardShortcutBlockers.size > 0;
+}

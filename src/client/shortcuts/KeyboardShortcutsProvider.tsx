@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { isHardShortcutBlocked } from '../components/overlay-stack';
 import {
   createShortcutRegistry,
   type EditableTargetLike,
@@ -19,6 +20,9 @@ export function KeyboardShortcutsProvider({ children }: { children: ReactNode })
   // Single deduplicated global keydown listener shared across all registered shortcuts.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isHardShortcutBlocked()) {
+        return;
+      }
       registry.dispatch({
         key: event.key,
         ctrlKey: event.ctrlKey,

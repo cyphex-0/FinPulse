@@ -15,6 +15,7 @@ import { createSyncOutbox, type SyncOutbox } from '../../src/client/sync/outbox'
 import { SESSION_COOKIE_NAME } from '../../src/shared/auth';
 import {
   syncPullResponseSchema,
+  syncPurgeItemsResponseSchema,
   syncPurgeResponseSchema,
   syncPushResponseSchema,
 } from '../../src/shared/sync';
@@ -124,6 +125,20 @@ function createWorkerApiAdapter(
       if (res.status === 401) throw new SyncAuthError();
       if (!res.ok) throw new SyncHttpError(res.status, `Purge failed ${String(res.status)}`);
       return syncPurgeResponseSchema.parse(await res.json());
+    },
+    async purgeItems(request) {
+      const res = await app.request(
+        'https://finpulse.example/api/sync/purge-items',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: getCookie() },
+          body: JSON.stringify(request),
+        },
+        makeEnv(),
+      );
+      if (res.status === 401) throw new SyncAuthError();
+      if (!res.ok) throw new SyncHttpError(res.status, `Purge items failed ${String(res.status)}`);
+      return syncPurgeItemsResponseSchema.parse(await res.json());
     },
   };
 }

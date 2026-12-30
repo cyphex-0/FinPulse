@@ -24,6 +24,13 @@ export const SHORTCUT_DESCRIPTIONS: Readonly<Record<ShortcutKey, string>> = {
 
 export const SHORTCUT_KEYS: readonly ShortcutKey[] = ['n', 'i', 't', '/', 'p', 'Escape'];
 
+export function formatShortcutKeycap(key: ShortcutKey): string {
+  if (key === 'Escape') {
+    return 'Esc';
+  }
+  return key.length === 1 ? key.toUpperCase() : key;
+}
+
 export const ShortcutsContext = createContext<ShortcutsContextValue | null>(null);
 
 export function useShortcuts(): ShortcutsContextValue {

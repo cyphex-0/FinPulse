@@ -10,6 +10,18 @@ export const LOCAL_STATE_KEYS = {
   lastSyncedAt: 'lastSyncedAt',
   bootstrapCompleted: 'bootstrapCompleted',
   reminderDismissals: 'reminderDismissals',
+  // Phase 11 device-local-only security, backup, and Trash maintenance keys
+  pinEnabled: 'pinEnabled',
+  pinTimeoutMinutes: 'pinTimeoutMinutes',
+  pinSaltHex: 'pinSaltHex',
+  pinHashHex: 'pinHashHex',
+  pinIterations: 'pinIterations',
+  pinFailedAttempts: 'pinFailedAttempts',
+  pinCooldownUntil: 'pinCooldownUntil',
+  pinLastBackgroundedAt: 'pinLastBackgroundedAt',
+  lastLocalBackupAt: 'lastLocalBackupAt',
+  lastAutoPurgeAt: 'lastAutoPurgeAt',
+  pendingCloudPurgeIds: 'pendingCloudPurgeIds',
 } as const;
 
 export const DIRTY_OUTBOX_PREFIX = 'dirty:' as const;

@@ -618,3 +618,63 @@ export function PieChartIcon(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function LockIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </BaseIcon>
+  );
+}
+
+export function UnlockIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="4" y="11" width="16" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 7.6-1.7" />
+    </BaseIcon>
+  );
+}
+
+export function UploadIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M12 15V3" />
+      <path d="m7 8 5-5 5 5" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </BaseIcon>
+  );
+}
+
+export function DatabaseIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+    </BaseIcon>
+  );
+}
+
+export function KeyIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <circle cx="8" cy="14" r="4" />
+      <path d="m11 11 9-9" />
+      <path d="m17 5 3 3" />
+      <path d="m14.5 7.5 2.5 2.5" />
+    </BaseIcon>
+  );
+}
+
+export function HardDriveIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M3 13 6.2 5.4A2 2 0 0 1 8.05 4h7.9a2 2 0 0 1 1.85 1.4L21 13" />
+      <rect x="3" y="13" width="18" height="7" rx="2" />
+      <path d="M7 16.5h.01" />
+      <path d="M11 16.5h.01" />
+    </BaseIcon>
+  );
+}

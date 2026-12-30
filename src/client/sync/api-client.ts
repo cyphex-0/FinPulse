@@ -1,8 +1,11 @@
 import {
   syncPullResponseSchema,
+  syncPurgeItemsResponseSchema,
   syncPurgeResponseSchema,
   syncPushResponseSchema,
   type SyncPullResponse,
+  type SyncPurgeItemsRequest,
+  type SyncPurgeItemsResponse,
   type SyncPurgeResponse,
   type SyncPushRequest,
   type SyncPushResponse,
@@ -119,6 +122,15 @@ export function createSyncApiClient(
         body: JSON.stringify(retentionDays !== undefined ? { retentionDays } : {}),
       });
       return syncPurgeResponseSchema.parse(raw);
+    },
+
+    async purgeItems(request: SyncPurgeItemsRequest): Promise<SyncPurgeItemsResponse> {
+      const raw = await fetchSyncJson(fetchFn, `${basePath}/purge-items`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+      return syncPurgeItemsResponseSchema.parse(raw);
     },
   };
 }

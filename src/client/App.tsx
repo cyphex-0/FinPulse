@@ -1,16 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './auth/auth-context';
 import { AuthProvider } from './auth/AuthProvider';
 import { BrandMark } from './components/Icons';
 import { SignInView } from './components/SignInView';
 import { SwUpdateToast } from './components/SwUpdateToast';
 import { SyncStatusControl } from './components/SyncStatusControl';
+import {
+  readLastLocalBackupAt,
+  subscribeToLocalBackupTimestamp,
+} from './features/backup/backup-service';
 import { partitionContactsByStatus } from './features/debts/debt-service';
 import { IncomeDrawerProvider } from './features/income/IncomeDrawerProvider';
 import { OnboardingGate } from './features/onboarding/OnboardingGate';
 import { RecurringProvider } from './features/recurring/RecurringProvider';
+import { useReminderEngine } from './features/reminders/reminder-context';
 import { ReminderEngineProvider } from './features/reminders/ReminderEngineProvider';
 import { ReviewRitualProvider } from './features/review/ReviewRitualProvider';
+import { usePinLock } from './features/security/pin-context';
+import { PinLockOverlay } from './features/security/PinLockOverlay';
+import { PinLockProvider } from './features/security/PinLockProvider';
 import { QuickAddProvider } from './features/transactions/QuickAddProvider';
 import {
   TransactionLinksContext,
@@ -18,6 +26,7 @@ import {
 } from './features/transactions/transaction-hooks';
 import { UndoToastProvider } from './features/transactions/UndoToastProvider';
 import { TransferDrawerProvider } from './features/transfers/TransferDrawerProvider';
+import { runAutoPurgeSweep } from './features/trash/trash-service';
 import type { WalletsSubTab } from './features/wallets/WalletsView';
 import { useContacts, useDebtEntries } from './hooks/useFinPulseData';
 import { MonthProvider } from './month/MonthProvider';
@@ -28,8 +37,66 @@ import { getRouteDefinition, resolveRouteId, type AppRouteId } from './routes/ro
 import { RouteContent, type SettingsSection } from './routes/StubViews';
 import { KeyboardShortcutsProvider } from './shortcuts/KeyboardShortcutsProvider';
 import { AppShell } from './shell/AppShell';
+import { getAppDb } from './storage/local-state';
+import { createSyncApiClient } from './sync/api-client';
+import { getDefaultSyncOutbox } from './sync/outbox';
 import { SyncProvider } from './sync/SyncProvider';
 import { ThemeProvider } from './theme/ThemeProvider';
+
+function Phase11MaintenanceBridge({ onOpenBackups }: { onOpenBackups: () => void }) {
+  const {
+    state: { status: authStatus, isOnline },
+  } = useAuth();
+  const {
+    actions: { setBackupReminderSource },
+  } = useReminderEngine();
+  const onOpenBackupsRef = useRef(onOpenBackups);
+
+  useEffect(() => {
+    onOpenBackupsRef.current = onOpenBackups;
+  }, [onOpenBackups]);
+
+  useEffect(() => {
+    const db = getAppDb();
+    const pushStatus = (lastBackupAt: string | null) => {
+      setBackupReminderSource({
+        lastBackupAt,
+        daysThreshold: 7,
+        actionLabel: 'Open Backups',
+        onAction: () => {
+          onOpenBackupsRef.current();
+        },
+      });
+    };
+
+    let active = true;
+    void readLastLocalBackupAt(db).then((iso) => {
+      if (active) {
+        pushStatus(iso);
+      }
+    });
+    const unsubscribe = subscribeToLocalBackupTimestamp((iso) => {
+      pushStatus(iso);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+      setBackupReminderSource(null);
+    };
+  }, [setBackupReminderSource]);
+
+  // Throttled >30-day safe child-before-parent auto-purge (local always, cloud when online & auth'd).
+  useEffect(() => {
+    void runAutoPurgeSweep(getDefaultSyncOutbox(), getAppDb(), createSyncApiClient(), {
+      isOnline,
+      isAuthenticated: authStatus === 'authenticated',
+    }).catch(() => {
+      // Non-fatal: retried on next launch or manual cleanup button in Trash.
+    });
+  }, [isOnline, authStatus]);
+
+  return null;
+}
 
 function WorkspaceRouter() {
   const {
@@ -107,7 +174,10 @@ function WorkspaceRouter() {
     rawSection === 'categories' ||
     rawSection === 'recurring' ||
     rawSection === 'goals' ||
-    rawSection === 'reminders'
+    rawSection === 'reminders' ||
+    rawSection === 'security' ||
+    rawSection === 'trash' ||
+    rawSection === 'backups'
       ? rawSection
       : 'general';
   const focusRuleId = parsedSearch.get('rule');
@@ -144,14 +214,20 @@ function WorkspaceRouter() {
   }
 
   if (!canAccessLocalApp) {
-    return <SignInView />;
+    return (
+      <>
+        <SignInView />
+        <SwUpdateToast />
+      </>
+    );
   }
 
   return (
-    <PreferencesProvider>
-      <UndoToastProvider>
+    <PinLockProvider>
+      <PreferencesProvider>
         <WorkspaceAuthenticatedProviders
           activeRoute={activeRoute}
+          routeTitle={routeTitle}
           settingsSection={settingsSection}
           focusRuleId={focusRuleId}
           walletsTab={walletsTab}
@@ -165,13 +241,14 @@ function WorkspaceRouter() {
           onFocusSearch={handleFocusSearch}
           onNavigate={navigate}
         />
-      </UndoToastProvider>
-    </PreferencesProvider>
+      </PreferencesProvider>
+    </PinLockProvider>
   );
 }
 
 function WorkspaceAuthenticatedProviders({
   activeRoute,
+  routeTitle,
   settingsSection,
   focusRuleId,
   walletsTab,
@@ -186,6 +263,7 @@ function WorkspaceAuthenticatedProviders({
   onNavigate,
 }: {
   activeRoute: AppRouteId;
+  routeTitle: string;
   settingsSection: SettingsSection;
   focusRuleId: string | null;
   walletsTab: WalletsSubTab;
@@ -199,8 +277,13 @@ function WorkspaceAuthenticatedProviders({
   onFocusSearch: () => void;
   onNavigate: (routeId: AppRouteId, searchOverride?: Record<string, string | null>) => void;
 }) {
+  const {
+    state: { locked: pinLocked },
+  } = usePinLock();
   const { data: contacts } = useContacts();
   const { data: debtEntries } = useDebtEntries();
+
+  useDocumentTitle(pinLocked ? 'Locked · FinPulse' : `${routeTitle} · FinPulse`);
 
   const linkCallbacks = useMemo<TransactionLinkCallbacks>(
     () => ({
@@ -237,55 +320,71 @@ function WorkspaceAuthenticatedProviders({
   );
 
   return (
-    <TransactionLinksContext value={linkCallbacks}>
-      <TransferDrawerProvider>
-        <IncomeDrawerProvider>
-          <QuickAddProvider>
-            <RecurringProvider>
-              <ReviewRitualProvider
-                onOpenGoals={() => {
-                  onNavigate('settings', { section: 'goals', rule: null });
-                }}
-              >
-                <ReminderEngineProvider>
-                  <OnboardingGate>
-                    <AppShell
-                      activeRoute={activeRoute}
-                      onNavigate={(routeId) => {
-                        onNavigate(routeId);
+    <>
+      <div inert={pinLocked} aria-hidden={pinLocked ? true : undefined} className="min-h-screen">
+        <UndoToastProvider>
+          <TransactionLinksContext value={linkCallbacks}>
+            <TransferDrawerProvider>
+              <IncomeDrawerProvider>
+                <QuickAddProvider>
+                  <RecurringProvider>
+                    <ReviewRitualProvider
+                      onOpenGoals={() => {
+                        onNavigate('settings', { section: 'goals', rule: null });
                       }}
-                      onFocusSearch={onFocusSearch}
-                      reAuthOpen={reAuthOpen}
-                      onReAuthOpenChange={onReAuthOpenChange}
-                      syncControlSlot={
-                        <SyncStatusControl
-                          onRequestReAuth={() => {
-                            onReAuthOpenChange(true);
+                    >
+                      <ReminderEngineProvider>
+                        <Phase11MaintenanceBridge
+                          onOpenBackups={() => {
+                            onNavigate('settings', { section: 'backups', rule: null });
                           }}
                         />
-                      }
-                    >
-                      <RouteContent
-                        routeId={activeRoute}
-                        settingsSection={settingsSection}
-                        focusRuleId={focusRuleId}
-                        walletsTab={walletsTab}
-                        focusStudentId={focusStudentId}
-                        focusContactId={focusContactId}
-                        focusDebtEntryId={focusDebtEntryId}
-                        analyticsWindow={analyticsWindow}
-                        searchFocusSignal={searchFocusSignal}
-                        onNavigate={onNavigate}
-                      />
-                    </AppShell>
-                  </OnboardingGate>
-                </ReminderEngineProvider>
-              </ReviewRitualProvider>
-            </RecurringProvider>
-          </QuickAddProvider>
-        </IncomeDrawerProvider>
-      </TransferDrawerProvider>
-    </TransactionLinksContext>
+                        <OnboardingGate>
+                          <AppShell
+                            activeRoute={activeRoute}
+                            onNavigate={(routeId) => {
+                              onNavigate(routeId);
+                            }}
+                            onFocusSearch={onFocusSearch}
+                            reAuthOpen={reAuthOpen}
+                            onReAuthOpenChange={onReAuthOpenChange}
+                            syncControlSlot={
+                              <SyncStatusControl
+                                onRequestReAuth={() => {
+                                  onReAuthOpenChange(true);
+                                }}
+                              />
+                            }
+                          >
+                            <RouteContent
+                              routeId={activeRoute}
+                              settingsSection={settingsSection}
+                              focusRuleId={focusRuleId}
+                              walletsTab={walletsTab}
+                              focusStudentId={focusStudentId}
+                              focusContactId={focusContactId}
+                              focusDebtEntryId={focusDebtEntryId}
+                              analyticsWindow={analyticsWindow}
+                              searchFocusSignal={searchFocusSignal}
+                              onRequestReAuth={() => {
+                                onReAuthOpenChange(true);
+                              }}
+                              onNavigate={onNavigate}
+                            />
+                          </AppShell>
+                        </OnboardingGate>
+                      </ReminderEngineProvider>
+                    </ReviewRitualProvider>
+                  </RecurringProvider>
+                </QuickAddProvider>
+              </IncomeDrawerProvider>
+            </TransferDrawerProvider>
+          </TransactionLinksContext>
+          <SwUpdateToast />
+        </UndoToastProvider>
+      </div>
+      <PinLockOverlay />
+    </>
   );
 }
 
@@ -298,7 +397,6 @@ export function App() {
             <AuthProvider>
               <SyncProvider>
                 <WorkspaceRouter />
-                <SwUpdateToast />
               </SyncProvider>
             </AuthProvider>
           </KeyboardShortcutsProvider>

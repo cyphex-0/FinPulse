@@ -45,6 +45,7 @@ export const SYNC_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000; // +5 minutes
 export const SYNC_DEFAULT_PULL_PAGE_SIZE = 100 as const;
 export const SYNC_MAX_PULL_PAGE_SIZE = 500 as const;
 export const SYNC_PURGE_RETENTION_DAYS = 30 as const;
+export const SYNC_MAX_PURGE_ITEMS = 80 as const; // Stays safely under D1 100 bound-param cap
 export const SYNC_DEBOUNCE_MS = 2000 as const;
 
 export const SYNC_REVERSE_ENTITY_ORDER: readonly SyncEntityName[] = [
@@ -237,6 +238,24 @@ export const syncPurgeResponseSchema = z.object({
   purgedByTable: z.record(z.string(), z.number().int().nonnegative()),
 });
 export type SyncPurgeResponse = z.infer<typeof syncPurgeResponseSchema>;
+
+export const syncPurgeItemRefSchema = z.object({
+  table: syncEntityNameSchema,
+  id: entityIdSchema,
+});
+export type SyncPurgeItemRef = z.infer<typeof syncPurgeItemRefSchema>;
+
+export const syncPurgeItemsRequestSchema = z.object({
+  items: z.array(syncPurgeItemRefSchema).min(1).max(SYNC_MAX_PURGE_ITEMS),
+});
+export type SyncPurgeItemsRequest = z.infer<typeof syncPurgeItemsRequestSchema>;
+
+export const syncPurgeItemsResponseSchema = z.object({
+  serverTime: isoUtcSchema,
+  purgedTotal: z.number().int().nonnegative(),
+  purgedByTable: z.record(z.string(), z.number().int().nonnegative()),
+});
+export type SyncPurgeItemsResponse = z.infer<typeof syncPurgeItemsResponseSchema>;
 
 /**
  * Normalizes any valid ISO-8601 UTC string to fixed 24-char millisecond precision
