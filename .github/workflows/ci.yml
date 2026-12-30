@@ -16,7 +16,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
@@ -63,7 +63,7 @@ jobs:
       PLAYWRIGHT_HTML_OPEN: never
       VITE_GOOGLE_CLIENT_ID: e2e-test-client-id.apps.googleusercontent.com
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
         with:
